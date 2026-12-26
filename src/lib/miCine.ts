@@ -44,10 +44,11 @@ export interface DatosMiCine {
   nombre: string;
   entradas: EntradaCine[];
   deseos: Deseo[];
+  favoritos: string[]; // ids de los cines favoritos
 }
 
 const CLAVE = "cinevalencia-mi-cine";
-const VACIO: DatosMiCine = { version: 1, nombre: "", entradas: [], deseos: [] };
+const VACIO: DatosMiCine = { version: 1, nombre: "", entradas: [], deseos: [], favoritos: [] };
 
 let cache: DatosMiCine | null = null;
 const oyentes = new Set<() => void>();
@@ -75,6 +76,9 @@ function validar(datos: unknown): DatosMiCine {
     nombre: typeof d.nombre === "string" ? d.nombre : "",
     entradas: ordenar(entradas),
     deseos,
+    favoritos: (Array.isArray(d.favoritos) ? d.favoritos : []).filter(
+      (id): id is string => typeof id === "string",
+    ),
   };
 }
 
@@ -135,6 +139,17 @@ export function alternarDeseo(deseo: Omit<Deseo, "anadidaEn">) {
   });
 }
 
+/** Marca o desmarca un cine como favorito */
+export function alternarFavorito(cineId: string) {
+  const datos = leer();
+  escribir({
+    ...datos,
+    favoritos: datos.favoritos.includes(cineId)
+      ? datos.favoritos.filter((id) => id !== cineId)
+      : [...datos.favoritos, cineId],
+  });
+}
+
 /** Copia de seguridad en texto (JSON) */
 export function exportarMiCine(): string {
   return JSON.stringify(leer());
@@ -152,6 +167,7 @@ export function importarMiCine(texto: string): number {
     nombre: datos.nombre || importado.nombre,
     entradas: ordenar([...datos.entradas, ...nuevas]),
     deseos: [...datos.deseos, ...importado.deseos.filter((x) => !claves.has(x.clave))],
+    favoritos: Array.from(new Set([...datos.favoritos, ...importado.favoritos])),
   });
   return nuevas.length;
 }

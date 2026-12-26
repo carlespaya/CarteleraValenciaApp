@@ -11,7 +11,7 @@
 import { abrirPagina } from "./browser";
 import { fechaISO } from "@/lib/fechas";
 import { memoizar } from "@/lib/memo";
-import type { Cine, Pelicula, Sesion, CartelCine } from "@/types";
+import type { Cine, Pelicula, Sesion, CartelCine, EstrenoFuente } from "@/types";
 import type { Page, Response } from "playwright";
 
 const WEB = "https://cineyelmo.com/es";
@@ -30,7 +30,7 @@ const ID_WEB: Record<string, string> = {
 };
 
 function urlHorarios(idWeb: string) {
-  return `${WEB}/horarios?city=valencia&cinema=${idWeb}`;
+  return `${WEB}/horarios?cinemas=${idWeb}&selectedCinema=${idWeb}`;
 }
 
 export const CINES_YELMO: Cine[] = [
@@ -91,16 +91,20 @@ function esConsulta(
   }
 }
 
-async function esperarConsulta(
+function esperarConsulta(
   page: Page,
   operacion: string,
   variables: Record<string, string> = {},
-) {
-  const respuesta = await page.waitForResponse(
-    (r) => esConsulta(r, operacion, variables),
-    { timeout: 30000 },
-  );
-  return (await respuesta.json())?.data;
+): Promise<any> {
+  const datos = page
+    .waitForResponse((r) => esConsulta(r, operacion, variables), {
+      timeout: 30000,
+    })
+    .then(async (respuesta) => (await respuesta.json())?.data);
+  // Si page.goto falla antes, nadie espera ya esta promesa: sin esto, su error
+  // quedaría sin capturar y Node cerraría todo el proceso
+  datos.catch(() => {});
+  return datos;
 }
 
 // Películas en cartelera y en preventa (todas las de España), por id
@@ -140,7 +144,7 @@ async function cargarProgramacion(idWeb: string): Promise<any> {
     bloquearRecursos: true,
   });
   try {
-    const programacion = esperarConsulta(page, "Billboard", {
+    const programacion = esperarConsulta(page, "BillboardByCinema", {
       cinemaId: idWeb,
     });
     await page.goto(urlHorarios(idWeb), {
@@ -253,13 +257,32 @@ async function conReintento<T>(tarea: () => Promise<T>): Promise<T> {
   }
 }
 
+// La lista de películas es la misma para los 7 días y para los estrenos
+function obtenerPeliculas() {
+  return memoizar(
+    "yelmo:peliculas",
+    30 * MINUTO,
+    () => conReintento(cargarPeliculas),
+    10 * MINUTO,
+  );
+}
+
+/** Películas anunciadas que aún no se han estrenado */
+export async function estrenosYelmo(): Promise<EstrenoFuente[]> {
+  const hoy = fechaISO();
+  return Array.from((await obtenerPeliculas()).values())
+    .map((meta) => {
+      const { id, ...pelicula } = datosPelicula(meta.id, meta.name ?? "", meta);
+      return { ...pelicula, fecha: String(meta.releaseDate ?? "").slice(0, 10) };
+    })
+    .filter((p) => p.titulo && p.fecha > hoy);
+}
+
 export async function scrapearYelmo(
   fechaObjetivo?: string,
 ): Promise<CartelCine[]> {
   const fecha = fechaObjetivo ?? fechaISO();
-  const peliculas = await memoizar("yelmo:peliculas", 30 * MINUTO, () =>
-    conReintento(cargarPeliculas),
-  );
+  const peliculas = await obtenerPeliculas();
 
   // Un cine detrás de otro, para no saturar la web con páginas simultáneas
   const carteles: CartelCine[] = [];
@@ -270,6 +293,7 @@ export async function scrapearYelmo(
         `yelmo:programacion:${idWeb}`,
         10 * MINUTO,
         () => conReintento(() => cargarProgramacion(idWeb)),
+        10 * MINUTO,
       );
       carteles.push(parsearCine(programacion, peliculas, cine, fecha));
     } catch (error) {

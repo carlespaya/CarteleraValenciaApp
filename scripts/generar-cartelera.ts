@@ -2,8 +2,9 @@
 // Genera la cartelera de los próximos 7 días como archivos estáticos:
 //   public/datos/AAAA-MM-DD.json → { fecha, cines, actualizado_en }
 //   public/datos/indice.json     → { fechas, actualizado_en }
-// La web y la app Android leen esos archivos. GitHub Actions lo ejecuta cada
-// 2 horas (.github/workflows/publicar.yml). En local: npm run cartelera
+//   public/datos/estrenos.json   → próximos estrenos, por fecha
+// La web y la app Android leen esos archivos. GitHub Actions lo ejecuta
+// varias veces al día (.github/workflows/publicar.yml). En local: npm run cartelera
 //
 // Si ya existen los JSON de la ejecución anterior, se usan para conservar los
 // cines que fallen esta vez. La caché de OMDb se guarda en .cache/omdb.json.
@@ -18,7 +19,17 @@ import {
   type EntradaCacheOmdb,
 } from "@/lib/omdb";
 import { cerrarNavegador } from "@/lib/scrapers/browser";
-import { normalizarTitulo } from "@/lib/titulos";
+import { estrenosCinesa } from "@/lib/scrapers/cinesa";
+import { estrenosOcine } from "@/lib/scrapers/ocine";
+import { estrenosYelmo } from "@/lib/scrapers/yelmo";
+import { actualizarFuentes } from "@/lib/estrenos";
+import {
+  escribirEstrenos,
+  escribirJson,
+  escribirResumen,
+  leerFuentesEstrenos,
+  leerJson,
+} from "@/lib/resumen";
 import type { CarteleraDia } from "@/types";
 
 const DIR_DATOS = path.join(process.cwd(), "public", "datos");
@@ -32,19 +43,6 @@ function cargarEnvLocal() {
     const m = linea.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*?)\s*$/);
     if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2];
   }
-}
-
-function leerJson<T>(archivo: string): T | null {
-  try {
-    return JSON.parse(fs.readFileSync(archivo, "utf8")) as T;
-  } catch {
-    return null;
-  }
-}
-
-function escribirJson(archivo: string, datos: unknown) {
-  fs.mkdirSync(path.dirname(archivo), { recursive: true });
-  fs.writeFileSync(archivo, JSON.stringify(datos));
 }
 
 async function main() {
@@ -78,41 +76,13 @@ async function main() {
     }
   }
 
-  escribirJson(path.join(DIR_DATOS, "indice.json"), {
-    fechas,
-    actualizado_en: new Date().toISOString(),
-  });
-
-  // Resumen ligero para los avisos de "Quiero verla" de la app: qué películas
-  // hay en los próximos días y en qué cines (el aviso en segundo plano solo
-  // descarga este archivo)
-  const peliculas = new Map<
-    string,
-    { clave: string; titulo: string; fechas: Set<string>; cines: Set<string> }
-  >();
-  for (const fecha of fechas) {
-    const dia = leerJson<CarteleraDia>(path.join(DIR_DATOS, `${fecha}.json`));
-    for (const cartel of dia?.cines ?? []) {
-      for (const { pelicula, sesiones } of cartel.peliculas) {
-        if (sesiones.length === 0) continue;
-        const clave = normalizarTitulo(pelicula.titulo);
-        if (!clave) continue;
-        if (!peliculas.has(clave)) {
-          peliculas.set(clave, { clave, titulo: pelicula.titulo, fechas: new Set(), cines: new Set() });
-        }
-        peliculas.get(clave)!.fechas.add(fecha);
-        peliculas.get(clave)!.cines.add(cartel.cine.nombre);
-      }
-    }
-  }
-  escribirJson(
-    path.join(DIR_DATOS, "peliculas.json"),
-    Array.from(peliculas.values()).map((p) => ({
-      clave: p.clave,
-      titulo: p.titulo,
-      fechas: Array.from(p.fechas).sort(),
-      cines: Array.from(p.cines).sort(),
-    })),
+  escribirResumen(DIR_DATOS, fechas);
+  escribirEstrenos(
+    DIR_DATOS,
+    await actualizarFuentes(
+      { yelmo: estrenosYelmo, cinesa: estrenosCinesa, ocine: estrenosOcine },
+      leerFuentesEstrenos(DIR_DATOS),
+    ),
   );
   escribirJson(CACHE_OMDB, exportarCacheOmdb());
 

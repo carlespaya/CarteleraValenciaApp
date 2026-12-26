@@ -1,7 +1,7 @@
 import { abrirPagina } from "./browser";
 import { fechaISO } from "@/lib/fechas";
 import { memoizar, olvidar } from "@/lib/memo";
-import type { Cine, CartelCine, Pelicula, Sesion } from "@/types";
+import type { Cine, CartelCine, EstrenoFuente, Pelicula, Sesion } from "@/types";
 
 const API = "https://vwc.cinesa.es/WSVistaWebClient/ocapi/v1";
 const SITE_ID = "028";
@@ -29,6 +29,9 @@ const ATRIBUTOS: Record<string, string> = {
   "0000000086": "IMAX",
   "0000000088": "ScreenX",
   "0000000069": "iSense",
+  "0000000136": "Infinity Vision",
+  "0000000080": "VO",
+  "0000000075": "Catalán",
   "0000000074": "D-BOX",
   "0000000108": "XL",
   "0000000105": "Terror Y Suspense",
@@ -36,8 +39,9 @@ const ATRIBUTOS: Record<string, string> = {
 
 function resolverFormato(attributeIds: string[]): string {
   if (!attributeIds || attributeIds.length === 0) return "VE";
-  const partes = attributeIds.map((id) => ATRIBUTOS[id] ?? id);
-  return partes.join(" ");
+  // Los que no conocemos se ignoran: su código no le dice nada a nadie
+  const partes = attributeIds.map((id) => ATRIBUTOS[id]).filter(Boolean);
+  return partes.join(" ") || "VE";
 }
 
 async function obtenerTokenConNavegador(): Promise<string> {
@@ -89,7 +93,12 @@ async function obtenerTokenConNavegador(): Promise<string> {
 }
 
 function obtenerToken(): Promise<string> {
-  return memoizar(CLAVE_TOKEN, TOKEN_TTL_MS, obtenerTokenConNavegador);
+  return memoizar(
+    CLAVE_TOKEN,
+    TOKEN_TTL_MS,
+    obtenerTokenConNavegador,
+    5 * 60_000,
+  );
 }
 
 function invalidarTokenCache() {
@@ -112,7 +121,18 @@ async function fetchFilms(token: string) {
   });
   if (!res.ok) throw new CinesaApiError(`Films: ${res.status}`, res.status);
   const json = await res.json();
-  return (json.films ?? json.relatedData?.films ?? []) as any[];
+  const films = (json.films ?? json.relatedData?.films ?? []) as any[];
+  const generos = new Map<string, string>(
+    (json.relatedData?.genres ?? []).map((g: any) => [g.id, g.name?.text]),
+  );
+  for (const film of films) {
+    film.genero =
+      (film.genreIds ?? [])
+        .map((id: string) => generos.get(id))
+        .filter(Boolean)
+        .join(", ") || undefined;
+  }
+  return films;
 }
 
 async function fetchShowtimes(token: string, fechaObjetivo: string) {
@@ -158,9 +178,20 @@ function obtenerFilms(token: string) {
   return memoizar(CLAVE_FILMS, 10 * 60_000, () => fetchFilms(token));
 }
 
-function posterUrl(id?: string) {
-  if (!id) return undefined;
-  return `https://film-cdn.moviexchange.com/api/cdn/release/${id}/media/Poster?width=400`;
+
+/** Películas anunciadas que aún no se han estrenado */
+export async function estrenosCinesa(): Promise<EstrenoFuente[]> {
+  const hoy = fechaISO();
+  return (await obtenerFilms(await obtenerToken()))
+    .map((film) => ({
+      titulo: film.title?.text ?? "",
+      fecha: String(film.releaseDate ?? "").slice(0, 10),
+      sinopsis: film.synopsis?.text || null,
+      trailer: film.trailerUrl || undefined,
+      genero: film.genero,
+      duracion: film.runtimeInMinutes || undefined,
+    }))
+    .filter((p) => p.titulo && p.fecha > hoy);
 }
 
 function cartelVacio(error: unknown): CartelCine[] {
@@ -238,8 +269,10 @@ export async function scrapearCinesa(
           titulo: film.title?.text ?? "Película",
           duracion: film.runtimeInMinutes,
           clasificacion: undefined,
-          genero: undefined,
-          poster: posterUrl(film.externalIds?.moviexchangeReleaseId),
+          genero: film.genero,
+          // Su servidor de imágenes solo las sirve a su propia web: el cartel se
+          // coge de otro cine (completarPeliculas, en cartelera.ts)
+          poster: undefined,
           sinopsis: film.synopsis?.text,
           trailer: film.trailerUrl,
         },

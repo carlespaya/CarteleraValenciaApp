@@ -1,13 +1,16 @@
 # Genera la cartelera y publica la web en GitHub Pages.
-# Se ejecuta cada 2 horas, al subir cambios a main y a mano
-# (pestaña Actions → "Publicar cartelera" → Run workflow).
+# Se ejecuta varias veces al día, al subir cambios a main, cuando lo pide el PC
+# (scripts/subir-datos-pc.mjs) y a mano (pestaña Actions → "Publicar cartelera"
+# → Run workflow).
 # Si algún paso falla, la web publicada sigue siendo la anterior.
 
 name: Publicar cartelera
 
 on:
   schedule:
-    - cron: "23 */2 * * *" # cada 2 horas (hora UTC)
+    # Cada hora. GitHub retrasa o se salta muchas ejecuciones programadas: con
+    # "cada 2 horas" salían, de media, cada 9
+    - cron: "23 * * * *"
   push:
     branches: [main]
   workflow_dispatch:
@@ -16,6 +19,7 @@ permissions:
   contents: write # guardar los datos en la rama "datos"
   pages: write
   id-token: write
+  issues: write # avisar cuando un cine deja de actualizarse
 
 concurrency:
   group: publicar
@@ -27,7 +31,7 @@ jobs:
     timeout-minutes: 30
     environment:
       name: github-pages
-      url: ${{ steps.despliegue.outputs.page_url }}
+      url: ${{ steps.intento.outputs.page_url || steps.despliegue.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
 
@@ -64,6 +68,16 @@ jobs:
           OMDB_API_KEY: ${{ secrets.OMDB_API_KEY }}
         run: npm run cartelera
 
+      # Si el PC ha subido datos mientras se generaban estos, nos quedamos con
+      # lo más reciente de cada cine en vez de borrarlos
+      - name: Combinar con los datos subidos mientras tanto
+        run: |
+          if git fetch --depth=1 origin datos; then
+            mkdir -p "$RUNNER_TEMP/otros"
+            git archive FETCH_HEAD | tar -x -C "$RUNNER_TEMP/otros"
+            npx tsx scripts/combinar-datos.ts "$RUNNER_TEMP/otros"
+          fi
+
       # Se sobrescribe la rama "datos" con un único commit: guarda los datos
       # para la próxima ejecución sin hacer crecer el historial
       - name: Guardar datos en la rama "datos"
@@ -79,6 +93,28 @@ jobs:
               commit -q -m "Cartelera $(TZ=Europe/Madrid date +'%Y-%m-%d %H:%M')"
           git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" datos
 
+      # Un aviso (issue) mientras haya algún cine con problemas; se cierra solo
+      # cuando se arregla. GitHub lo manda por correo al dueño del repositorio
+      - name: Avisar si algún cine no se actualiza
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TITULO="Hay cines sin actualizar"
+          npx tsx scripts/salud.ts > "$RUNNER_TEMP/salud.md"
+          ABIERTO=$(gh issue list --state open --author "app/github-actions" --json number,title \
+            --jq "[.[] | select(.title == \"$TITULO\")][0].number // empty")
+          if [ -s "$RUNNER_TEMP/salud.md" ]; then
+            cat "$RUNNER_TEMP/salud.md"
+            if [ -n "$ABIERTO" ]; then
+              gh issue edit "$ABIERTO" --body-file "$RUNNER_TEMP/salud.md"
+            else
+              gh issue create --title "$TITULO" --body-file "$RUNNER_TEMP/salud.md"
+            fi
+          elif [ -n "$ABIERTO" ]; then
+            gh issue close "$ABIERTO" --comment "Ya se actualizan todos los cines."
+          fi
+
       - id: pages
         uses: actions/configure-pages@v5
 
@@ -91,5 +127,14 @@ jobs:
         with:
           path: out
 
+      # GitHub Pages falla de vez en cuando sin motivo: se intenta dos veces
+      - id: intento
+        continue-on-error: true
+        uses: actions/deploy-pages@v4
+
+      - if: steps.intento.outcome == 'failure'
+        run: sleep 45
+
       - id: despliegue
+        if: steps.intento.outcome == 'failure'
         uses: actions/deploy-pages@v4

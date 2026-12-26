@@ -78,7 +78,8 @@ if (!datosLocales) {
 ejecutar("npx cap sync android");
 
 // 3. Compilar el APK con Gradle
-// Java 21, que es el que piden los plugins: el de JAVA_HOME, el que Gradle
+// Java 21, que es el que piden los plugins: el de JAVA_HOME (si es un 21; otros
+// programas lo dejan apuntando a versiones que no sirven), el que Gradle
 // descargó en ~/.gradle/jdks o, si no hay, el de Android Studio
 function buscarJava21() {
   const dir = path.join(os.homedir(), ".gradle", "jdks");
@@ -88,8 +89,18 @@ function buscarJava21() {
     .find((n) => /-21-/.test(n) && fs.existsSync(path.join(dir, n, "bin")));
   return jdk && path.join(dir, jdk);
 }
+function javaHomeSiEs21() {
+  const dir = process.env.JAVA_HOME;
+  if (!dir) return undefined;
+  try {
+    const version = fs.readFileSync(path.join(dir, "release"), "utf8");
+    return /JAVA_VERSION="21[."]/.test(version) ? dir : undefined;
+  } catch {
+    return undefined;
+  }
+}
 const javaHome =
-  process.env.JAVA_HOME ??
+  javaHomeSiEs21() ??
   buscarJava21() ??
   (esWindows ? "C:\\Program Files\\Android\\Android Studio\\jbr" : undefined);
 const androidHome =

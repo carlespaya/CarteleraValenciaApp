@@ -70,6 +70,23 @@ export interface CarteleraDia {
   actualizado_en: string;
 }
 
+/** Un estreno tal y como lo anuncia una cadena de cines */
+export interface EstrenoFuente {
+  titulo: string;
+  fecha: string; // AAAA-MM-DD
+  poster?: string | null;
+  sinopsis?: string | null;
+  trailer?: string;
+  genero?: string;
+  duracion?: number;
+  clasificacion?: string;
+}
+
+/** Un estreno de public/datos/estrenos.json, con los datos de todas las cadenas */
+export interface Estreno extends EstrenoFuente {
+  clave: string; // título normalizado (src/lib/titulos.ts)
+}
+
 export interface FiltrosSesiones {
   ciudad?: string;
   cine_id?: string;

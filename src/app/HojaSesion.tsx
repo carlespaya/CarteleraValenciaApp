@@ -3,6 +3,7 @@
 // Ficha que se abre en la app al tocar una sesión: comprar, guardarla en
 // "Mi cine", ver las tarifas previstas y tus notas anteriores de ese cine.
 
+import Poster from "./Poster";
 import { createContext } from "react";
 import { Film, Ticket, Plus, X, MapPin } from "lucide-react";
 import type { Sesion } from "@/types";
@@ -83,11 +84,12 @@ export default function HojaSesion({
               oscuro ? "bg-zinc-800" : "bg-zinc-200"
             }`}
           >
-            {pelicula.poster ? (
-              <img src={pelicula.poster} alt="" className="w-full h-full object-cover" />
-            ) : (
-              <Film size={22} className="text-zinc-500" />
-            )}
+            <Poster
+              src={pelicula.poster}
+              alt=""
+              className="w-full h-full object-cover"
+              alternativa={<Film size={22} className="text-zinc-500" />}
+            />
           </div>
           <div className="flex-1 min-w-0">
             <h2 className="text-lg font-black leading-tight">{pelicula.titulo}</h2>

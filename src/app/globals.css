@@ -21,6 +21,21 @@
     -webkit-font-smoothing: antialiased;
   }
 
+  /* App: mientras arranca, el fondo ya es el del tema del móvil */
+  @media (prefers-color-scheme: light) {
+    html.app,
+    html.app body {
+      background: #fafafa;
+    }
+  }
+  html.app {
+    -webkit-tap-highlight-color: transparent;
+  }
+  html.app ::-webkit-scrollbar,
+  html.app::-webkit-scrollbar {
+    display: none;
+  }
+
   ::selection {
     background: #f59e0b44;
     color: #fbbf24;

@@ -59,3 +59,23 @@ export function horaActual(): string {
 export function momentoSesion(fecha: string, hora: string): string {
   return `${hora < "04:00" ? sumarDias(fecha, 1) : fecha} ${hora}`;
 }
+
+/** "hace 5 min", "hace 3 h", "hace 2 días" */
+export function haceCuanto(iso: string): string {
+  const minutos = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60_000));
+  if (minutos < 2) return "ahora mismo";
+  if (minutos < 60) return `hace ${minutos} min`;
+  const horas = Math.round(minutos / 60);
+  if (horas < 24) return `hace ${horas} h`;
+  const dias = Math.round(horas / 24);
+  return dias === 1 ? "hace 1 día" : `hace ${dias} días`;
+}
+
+// A partir de aquí se avisa de que los horarios de un cine pueden haber cambiado
+const HORAS_ANTIGUO = 24;
+export function esAntiguo(actualizadoEn: string | undefined): boolean {
+  return (
+    !!actualizadoEn &&
+    Date.now() - Date.parse(actualizadoEn) > HORAS_ANTIGUO * 3_600_000
+  );
+}

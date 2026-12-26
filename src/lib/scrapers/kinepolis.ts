@@ -142,7 +142,7 @@ function parsearFechaTexto(
 // La página de FilmAffinity trae los horarios de todos los días: se descarga
 // una vez y se reutiliza durante 10 minutos para el resto de fechas.
 function obtenerHtmlCartelera(): Promise<string> {
-  return memoizar("kinepolis:html", 10 * 60_000, async () => {
+  const descargar = async () => {
     const { page, cerrar } = await abrirPagina({
       contexto: {
         userAgent:
@@ -156,11 +156,20 @@ function obtenerHtmlCartelera(): Promise<string> {
         waitUntil: "networkidle",
         timeout: 35000,
       });
-      return await page.content();
+      const html = await page.content();
+      // Desde los servidores de GitHub, FilmAffinity devuelve una página sin
+      // horarios. Es un fallo, no un cine sin películas: así se conservan los
+      // datos anteriores en vez de sustituirlos por cero
+      if (!/\/film\d+\.html/.test(html) || !/>\d{2}[:.]\d{2}<\/a>/.test(html)) {
+        const titulo = await page.title().catch(() => "");
+        throw new Error(`Kinépolis: página sin horarios ("${titulo}")`);
+      }
+      return html;
     } finally {
       await cerrar();
     }
-  });
+  };
+  return memoizar("kinepolis:html", 10 * 60_000, descargar, 10 * 60_000);
 }
 
 export async function scrapearKinepolis(

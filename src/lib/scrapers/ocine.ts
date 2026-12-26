@@ -9,6 +9,7 @@
 import { abrirPagina } from "./browser";
 import { fechaISO } from "@/lib/fechas";
 import { memoizar } from "@/lib/memo";
+import type { EstrenoFuente } from "@/types";
 
 const TICKETS = "https://tickets.ocinepremiumaqua.es";
 const MINUTO = 60_000;
@@ -38,6 +39,7 @@ async function cargarIdsPeliculas(): Promise<number[]> {
       (r) => r.url().startsWith(`${TICKETS}/api/v1/sessions`),
       { timeout: 30000 },
     );
+    lista.catch(() => {}); // si goto falla antes, que no quede sin capturar
     await page.goto(`${TICKETS}/`, {
       waitUntil: "domcontentloaded",
       timeout: 30000,
@@ -81,6 +83,34 @@ function formatoVariante(variante: any): string {
   return etiquetas.length > 0 ? etiquetas.join(" ") : "2D";
 }
 
+// Una sola carga de la lista y de cada ficha sirve para los 7 días y los estrenos
+async function obtenerDetalles(): Promise<any[]> {
+  const ids = await memoizar(
+    "ocine:ids",
+    10 * MINUTO,
+    cargarIdsPeliculas,
+    5 * MINUTO,
+  );
+  const detalles = await Promise.all(ids.map(obtenerDetallePelicula));
+  return detalles.filter((detalle) => detalle !== null);
+}
+
+/** Películas anunciadas que aún no se han estrenado */
+export async function estrenosOcine(): Promise<EstrenoFuente[]> {
+  const hoy = fechaISO();
+  return (await obtenerDetalles())
+    .map((d) => ({
+      titulo: tituloBase(d.titol ?? ""),
+      fecha: String(d.dataEstrena ?? "").slice(0, 10),
+      poster: d.posterUrl ? new URL(d.posterUrl, TICKETS).href : null,
+      sinopsis: d.sinopsis || null,
+      trailer: d.videoExtern || undefined,
+      genero: d.genereComercial || undefined,
+      duracion: Number(d.durada) || undefined,
+    }))
+    .filter((p) => p.titulo && p.fecha > hoy);
+}
+
 export async function scrapearOcine(fechaFiltro?: string) {
   const hoy = fechaISO();
   const fechaObjetivo = fechaFiltro ?? hoy;
@@ -96,12 +126,7 @@ export async function scrapearOcine(fechaFiltro?: string) {
       })
     : "00:00";
 
-  // Una sola carga de la lista y de cada ficha sirve para los 7 días
-  const ids = await memoizar("ocine:ids", 10 * MINUTO, cargarIdsPeliculas);
-  const detalles = await Promise.all(ids.map(obtenerDetallePelicula));
-
-  const peliculas = detalles
-    .filter((detalle) => detalle !== null)
+  const peliculas = (await obtenerDetalles())
     .map((detalle: any) => {
       const titulo = tituloBase(detalle.titol ?? "");
       const urlFicha = `${TICKETS}/#/DetallPelicula/${detalle.id}`;
@@ -143,7 +168,9 @@ export async function scrapearOcine(fechaFiltro?: string) {
           duracion: Number(detalle.durada) || undefined,
           clasificacion: detalle.classificacio || undefined,
           genero: detalle.genereComercial || undefined,
-          poster: undefined,
+          poster: detalle.posterUrl
+            ? new URL(detalle.posterUrl, TICKETS).href
+            : undefined,
           sinopsis: detalle.sinopsis ?? "",
           trailer: detalle.videoExtern || undefined,
         },

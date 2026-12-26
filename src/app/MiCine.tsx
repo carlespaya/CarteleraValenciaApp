@@ -5,6 +5,8 @@
 // "Quiero ver", el resumen "Mi año en el cine" y el formulario para guardar
 // una entrada. Los datos viven solo en el móvil (src/lib/miCine.ts).
 
+import Poster from "./Poster";
+import { fechaEstreno, useEstrenos } from "./movil/Estrenos";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -408,7 +410,7 @@ function Ticket({
       <div className={`relative overflow-hidden rounded-[14px] ${oscuro ? "bg-zinc-900" : "bg-white"}`}>
         {/* Póster de fondo, difuminado */}
         {e.poster && (
-          <img
+          <Poster
             src={e.poster}
             alt=""
             className="absolute inset-0 h-full w-full scale-110 object-cover opacity-20 blur-md"
@@ -416,10 +418,10 @@ function Ticket({
         )}
         <div className="relative flex gap-3 p-4">
           <div className={`h-24 w-16 flex-shrink-0 overflow-hidden rounded-lg flex items-center justify-center ${oscuro ? "bg-zinc-800" : "bg-zinc-200"}`}>
-            {e.poster ? <img src={e.poster} alt="" className="h-full w-full object-cover" /> : <Film size={20} className="text-zinc-500" />}
+            <Poster src={e.poster} alt="" className="h-full w-full object-cover" alternativa={<Film size={20} className="text-zinc-500" />} />
           </div>
           <div className="min-w-0 flex-1">
-            <p className="text-[10px] font-bold uppercase tracking-widest text-amber-500">Entrada de cine</p>
+            <p className="text-xs font-bold uppercase tracking-widest text-amber-500">Entrada de cine</p>
             <p className="mt-0.5 text-lg font-black leading-tight">{e.pelicula}</p>
             <p className="mt-1 flex items-center gap-1 text-xs text-zinc-500">
               <MapPin size={11} /> {e.cineNombre}
@@ -439,7 +441,7 @@ function Ticket({
           {detalleEntrada(e) && <p className="text-xs text-zinc-500">{detalleEntrada(e)}</p>}
           <div className="mt-1 flex items-center justify-between gap-2">
             <Estrellas valoracion={e.valoracion} compacto />
-            <span className="ml-auto text-[10px] text-zinc-500">{numero}</span>
+            <span className="ml-auto text-xs text-zinc-500">{numero}</span>
           </div>
         </div>
       </div>
@@ -700,7 +702,7 @@ function Calendario({
         </div>
         <div className="grid grid-cols-7 gap-1 text-center">
           {DIAS_CORTOS.map((d) => (
-            <span key={d} className="pb-1 text-[11px] font-semibold text-zinc-500">{d}</span>
+            <span key={d} className="pb-1 text-xs font-semibold text-zinc-500">{d}</span>
           ))}
           {Array.from({ length: primerDia }, (_, i) => <span key={`v${i}`} />)}
           {Array.from({ length: diasMes }, (_, i) => {
@@ -725,7 +727,7 @@ function Calendario({
               >
                 {i + 1}
                 {visitas > 1 && (
-                  <span className="absolute right-1 top-0.5 text-[9px] font-black">{visitas}</span>
+                  <span className="absolute right-1 top-0.5 text-[11px] font-black">{visitas}</span>
                 )}
               </button>
             );
@@ -766,6 +768,7 @@ function QuieroVer({ tema, urlDatos }: { tema: Tema; urlDatos: string }) {
   const { deseos } = useMiCine();
   const [publicadas, setPublicadas] = useState<PeliculaPublicada[] | null>(null);
   const [titulo, setTitulo] = useState("");
+  const estrenos = useEstrenos(urlDatos, true);
 
   useEffect(() => {
     fetch(`${urlDatos}/peliculas.json`)
@@ -783,6 +786,13 @@ function QuieroVer({ tema, urlDatos }: { tema: Tema; urlDatos: string }) {
         (corta.length >= 6 && (larga.startsWith(corta) || larga.endsWith(corta)));
     });
 
+  const cuandoSeEstrena = (clave: string) => {
+    const estreno = estrenos?.find((e) => e.clave === clave);
+    return estreno && estreno.fecha > fechaISO()
+      ? `Se estrena el ${fechaEstreno(estreno.fecha).toLowerCase()}`
+      : "Aún no está en cartelera";
+  };
+
   function anadir() {
     const limpio = titulo.trim();
     if (!limpio) return;
@@ -797,8 +807,8 @@ function QuieroVer({ tema, urlDatos }: { tema: Tema; urlDatos: string }) {
   return (
     <div>
       <p className="mb-3 text-sm text-zinc-500">
-        Te avisaremos con una notificación cuando entren en cartelera. Añádelas desde la
-        ficha de una película o escribiendo el título de un próximo estreno.
+        Te avisaremos con una notificación cuando entren en cartelera. Añádelas desde
+        «Estrenos», desde la ficha de una película o escribiendo el título.
       </p>
       <div className="mb-4 flex gap-2">
         <input
@@ -824,7 +834,7 @@ function QuieroVer({ tema, urlDatos }: { tema: Tema; urlDatos: string }) {
             return (
               <div key={d.clave} className={`flex items-center gap-3 rounded-2xl border p-3 ${oscuro ? "bg-zinc-900 border-zinc-800" : "bg-white border-zinc-200"}`}>
                 <div className={`h-16 w-11 flex-shrink-0 overflow-hidden rounded-lg flex items-center justify-center ${oscuro ? "bg-zinc-800" : "bg-zinc-200"}`}>
-                  {d.poster ? <img src={d.poster} alt="" className="h-full w-full object-cover" /> : <Bookmark size={16} className="text-zinc-500" />}
+                  <Poster src={d.poster} alt="" className="h-full w-full object-cover" alternativa={<Bookmark size={16} className="text-zinc-500" />} />
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="font-bold leading-tight">{d.titulo}</p>
@@ -836,7 +846,7 @@ function QuieroVer({ tema, urlDatos }: { tema: Tema; urlDatos: string }) {
                       {publicada.cines.length} {publicada.cines.length === 1 ? "cine" : "cines"}
                     </p>
                   ) : (
-                    <p className="text-xs text-zinc-500">Aún no está en cartelera</p>
+                    <p className="text-xs text-zinc-500">{cuandoSeEstrena(d.clave)}</p>
                   )}
                 </div>
                 <button aria-label="Quitar de la lista" onClick={() => alternarDeseo(d)} className="p-1 text-zinc-500">

@@ -6,6 +6,7 @@
 
 type Entrada =
   | { valor: unknown; expira: number }
+  | { error: unknown; expira: number }
   | { enCurso: Promise<unknown> };
 
 // En globalThis para que el estado sea único aunque Next cargue el módulo
@@ -17,11 +18,18 @@ export function memoizar<T>(
   clave: string,
   ttlMs: number,
   fn: () => Promise<T>,
+  // Cuánto se recuerda un fallo. Por defecto nada (la próxima llamada lo
+  // reintenta); con una web caída, evita esperar lo mismo para los 7 días
+  ttlErrorMs = 0,
 ): Promise<T> {
   const entrada = store.get(clave);
   if (entrada) {
     if ("enCurso" in entrada) return entrada.enCurso as Promise<T>;
-    if (entrada.expira > Date.now()) return Promise.resolve(entrada.valor as T);
+    if (entrada.expira > Date.now()) {
+      return "error" in entrada
+        ? Promise.reject(entrada.error)
+        : Promise.resolve(entrada.valor as T);
+    }
   }
 
   const enCurso = fn().then(
@@ -30,8 +38,11 @@ export function memoizar<T>(
       return valor;
     },
     (error) => {
-      // Los errores no se guardan: la próxima llamada lo reintenta
-      store.delete(clave);
+      if (ttlErrorMs > 0) {
+        store.set(clave, { error, expira: Date.now() + ttlErrorMs });
+      } else {
+        store.delete(clave);
+      }
       throw error;
     },
   );

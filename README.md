@@ -4,12 +4,13 @@ Cartelera unificada de los cines de Valencia, publicada **sin servidor y sin
 coste**:
 
 ```
-GitHub Actions (cada 2 h)                GitHub Pages
+GitHub Actions (varias veces al día)     GitHub Pages
   scrapers → public/datos/*.json  ──►  web estática  ◄── app Android (APK)
              (un JSON por día)          + los JSON         lee los mismos JSON
 ```
 
-- **GitHub Actions** ejecuta los scrapers cada 2 horas y genera la cartelera de
+- **GitHub Actions** ejecuta los scrapers varias veces al día (está programado
+  cada hora, pero GitHub se salta muchas) y genera la cartelera de
   los próximos 7 días (`scripts/generar-cartelera.ts`).
 - **GitHub Pages** publica la web (Next.js exportado como archivos estáticos) y
   los JSON.
@@ -50,7 +51,11 @@ Playwright (`npx playwright install chromium` si no lo tienes).
    workflow*. Tarda unos 5 minutos.
 
 La web queda en `https://<tu-usuario>.github.io/CarteleraValenciaApp/` y se
-actualiza sola cada 2 horas.
+actualiza sola varias veces al día.
+
+Si un cine deja de actualizarse, el workflow abre un *issue* "Hay cines sin
+actualizar" (GitHub lo envía por correo) y lo cierra cuando se arregla. Mientras
+tanto se conservan sus últimos horarios, hasta 72 horas.
 
 ## Actualizar o corregir errores
 
@@ -101,6 +106,7 @@ src/
   app/page.tsx                   ← portada (incluye la cartelera de hoy)
   app/Cartelera.tsx              ← interfaz
   lib/cartelera.ts               ← junta todas las fuentes + OMDb
+  lib/estrenos.ts                ← une los próximos estrenos de cada cadena
   lib/scrapers/                  ← un scraper por fuente
 android/                         ← proyecto Android (Capacitor)
 ```

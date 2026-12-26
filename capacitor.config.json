@@ -16,6 +16,7 @@
       "autoStart": true
     },
     "LocalNotifications": {
+      "smallIcon": "ic_stat_cine",
       "iconColor": "#F59E0B"
     }
   }

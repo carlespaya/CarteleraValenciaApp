@@ -21,13 +21,41 @@ import {
   Navigation,
   LocateFixed,
 } from "lucide-react";
-import type { CartelCine, Sesion } from "@/types";
+import type { CartelCine, CarteleraDia, Sesion } from "@/types";
 import { tarifasDeSesion } from "@/lib/obtenerPrecioSesion";
 import { GENEROS, generosDe, type Genero } from "@/lib/generos";
+import Poster from "./Poster";
+import { BarraFechas, type GrupoPelicula } from "./movil/comun";
+import Estrenos, {
+  fechaEstreno,
+  grupoDeEstreno,
+  useEstrenos,
+} from "./movil/Estrenos";
+import FichaPelicula from "./movil/FichaPelicula";
+import PanelFiltros, { ChipsFiltros, hayFiltros } from "./movil/PanelFiltros";
+import SelectorCines from "./movil/SelectorCines";
+import { SIN_FILTROS, pasaFiltros, type Filtros } from "@/lib/filtros";
+import {
+  FilaPelicula,
+  RejillaPeliculas,
+  SiluetasPeliculas,
+} from "./movil/Tarjetas";
+import { mejorSinopsis, tituloLegible } from "@/lib/presentacion";
+import { useCerrarConAtras } from "@/lib/atras";
 import HojaSesion, { AccionSesionContext, type FichaSesion } from "./HojaSesion";
 import MiCine, { FormEntrada } from "./MiCine";
-import { alternarDeseo, useMiCine, type EntradaCine } from "@/lib/miCine";
+import {
+  alternarDeseo,
+  alternarFavorito,
+  useMiCine,
+  type EntradaCine,
+} from "@/lib/miCine";
 import { pedirPermisoAvisos, sincronizarDeseos } from "@/lib/avisos";
+import {
+  descargarDia,
+  leerGuardada,
+  limpiarGuardadas,
+} from "@/lib/carteleraGuardada";
 import {
   decodificarEntidadesHtml,
   esMismaPelicula,
@@ -35,7 +63,9 @@ import {
 } from "@/lib/titulos";
 import {
   DIAS_CARTELERA,
+  esAntiguo,
   fechaISO,
+  haceCuanto,
   horaActual,
   momentoSesion,
   proximosDias,
@@ -103,6 +133,7 @@ interface PeliculaEnriquecida {
   clasificacion?: string;
   poster?: string | null;
   sinopsis?: string | null;
+  trailer?: string;
   director?: string | null;
   actores?: string | null;
   imdb?: string | null;
@@ -114,6 +145,7 @@ interface CartelEnriquecido {
   cine: CartelCine["cine"];
   peliculas: { pelicula: PeliculaEnriquecida; sesiones: Sesion[] }[];
   actualizado_en: string;
+  error?: string;
 }
 
 // ─── Utilidades para unificar la misma película cuando aparece con títulos
@@ -168,7 +200,8 @@ function elegirMejorPelicula(
   if (!resultado.genero && b.genero) resultado.genero = b.genero;
   if (!resultado.clasificacion && b.clasificacion)
     resultado.clasificacion = b.clasificacion;
-  if (!resultado.sinopsis && b.sinopsis) resultado.sinopsis = b.sinopsis;
+  resultado.sinopsis = mejorSinopsis(a.sinopsis, b.sinopsis);
+  if (!resultado.trailer && b.trailer) resultado.trailer = b.trailer;
   if (!resultado.director && b.director) resultado.director = b.director;
   if (!resultado.actores && b.actores) resultado.actores = b.actores;
   if (!resultado.metacritic && b.metacritic)
@@ -207,97 +240,7 @@ function fusionarListasDeCines(
   return resultado;
 }
 
-const DATOS_EJEMPLO: CartelEnriquecido[] = [
-  {
-    cine: {
-      id: "cineslys-valencia",
-      nombre: "Cines Lys",
-      slug: "cineslys",
-      ciudad: "Valencia",
-      direccion: "C/ Dr. Serrano, 6, Valencia",
-      url: "",
-      fuente: "reservaentradas",
-      activo: true,
-    },
-    peliculas: [
-      {
-        pelicula: {
-          id: "ej1",
-          titulo: "Backrooms",
-          genero: "Terror",
-          duracion: 110,
-          clasificacion: "+16",
-          imdb: "6.2",
-          rottenTomatoes: "71%",
-        },
-        sesiones: [
-          {
-            id: "s1",
-            cine_id: "cineslys-valencia",
-            pelicula_id: "ej1",
-            fecha: new Date().toISOString().split("T")[0],
-            hora: "17:00",
-            formato: "VOSE",
-            url_compra: "#",
-            disponible: true,
-            actualizado_en: "",
-          },
-          {
-            id: "s2",
-            cine_id: "cineslys-valencia",
-            pelicula_id: "ej1",
-            fecha: new Date().toISOString().split("T")[0],
-            hora: "22:35",
-            formato: "VOSE",
-            url_compra: "#",
-            disponible: true,
-            actualizado_en: "",
-          },
-        ],
-      },
-    ],
-    actualizado_en: new Date().toISOString(),
-  },
-  {
-    cine: {
-      id: "abcpark-valencia",
-      nombre: "Cines ABC Park",
-      slug: "abcpark",
-      ciudad: "Valencia",
-      direccion: "C/ Joan Verdeguer, 5, Valencia",
-      url: "",
-      fuente: "reservaentradas",
-      activo: true,
-    },
-    peliculas: [
-      {
-        pelicula: {
-          id: "ej2",
-          titulo: "Misión Imposible 8",
-          genero: "Acción",
-          duracion: 169,
-          clasificacion: "+12",
-          imdb: "7.8",
-          rottenTomatoes: "88%",
-        },
-        sesiones: [
-          {
-            id: "s3",
-            cine_id: "abcpark-valencia",
-            pelicula_id: "ej2",
-            fecha: new Date().toISOString().split("T")[0],
-            hora: "16:00",
-            formato: "VE",
-            url_compra: "#",
-            disponible: true,
-            actualizado_en: "",
-          },
-        ],
-      },
-    ],
-    actualizado_en: new Date().toISOString(),
-  },
-];
+const SIN_CARTELES: CartelEnriquecido[] = [];
 
 // ─── Utilidades de fechas ─────────────────────────────────────────────────────
 
@@ -618,8 +561,7 @@ function TarjetaPelicula({
           ${tema === "oscuro" ? "bg-zinc-800" : "bg-zinc-200"}
           `}
         >
-          {pelicula.poster ? (
-            <img
+          <Poster
               src={pelicula.poster}
               alt={pelicula.titulo}
               loading="lazy"
@@ -632,17 +574,17 @@ function TarjetaPelicula({
               duration-500
               group-hover:scale-105
               "
-            />
-          ) : (
-            <div className="w-full h-full flex items-center justify-center">
-              <Film
-                size={30}
-                className={
-                  tema === "oscuro" ? "text-zinc-600" : "text-zinc-400"
-                }
-              />
+            alternativa={
+              <div className="w-full h-full flex items-center justify-center">
+                <Film
+                  size={30}
+                  className={
+                    tema === "oscuro" ? "text-zinc-600" : "text-zinc-400"
+            }
+          />
             </div>
-          )}
+            }
+          />
         </div>
 
         <div className="flex-1">
@@ -856,6 +798,7 @@ function SelectorCine({
                 <div
                   className={`
                   rounded-full
+                  ${ES_APP ? "whitespace-nowrap" : ""}
 
                   border
 
@@ -1011,12 +954,21 @@ function VistaPorCine({
   carteles,
   cineSeleccionado,
   onCambiarCine,
+  onAbrirPelicula,
+  tituloDe,
+  favoritos,
+  filtrado,
   ubicacionUsuario,
   tema,
 }: {
   carteles: CartelEnriquecido[];
   cineSeleccionado: string;
   onCambiarCine: (id: string) => void;
+  onAbrirPelicula: (pelicula: PeliculaEnriquecida) => void;
+  /** Título para mostrar en la app (el mejor escrito de todos los cines) */
+  tituloDe: (pelicula: PeliculaEnriquecida) => string;
+  favoritos: Set<string>;
+  filtrado: boolean;
   ubicacionUsuario: Coords | null;
   tema: Tema;
 }) {
@@ -1026,16 +978,68 @@ function VistaPorCine({
 
   return (
     <div>
-      <SelectorCine
-        carteles={carteles}
-        cineSeleccionado={cartel.cine.id}
-        onChange={onCambiarCine}
-        ubicacionUsuario={ubicacionUsuario}
-        tema={tema}
-      />
-      <div className="grid gap-3">
+      {ES_APP ? (
+        <div className="mb-6">
+          <SelectorCines
+            cines={carteles.map((c) => ({ cine: c.cine, peliculas: c.peliculas.length }))}
+            elegido={cartel.cine}
+            favoritos={favoritos}
+            distancia={(id) =>
+              ubicacionUsuario && COORDENADAS_CINE[id]
+                ? formatearDistancia(distanciaKm(ubicacionUsuario, COORDENADAS_CINE[id]))
+                : null
+            }
+            onElegir={onCambiarCine}
+            onAlternarFavorito={(id) => {
+              // Se queda a la vista el mismo cine aunque cambie el orden
+              onCambiarCine(cartel.cine.id);
+              alternarFavorito(id);
+            }}
+            tema={tema}
+          />
+        </div>
+      ) : (
+        <SelectorCine
+          carteles={carteles}
+          cineSeleccionado={cartel.cine.id}
+          onChange={onCambiarCine}
+          ubicacionUsuario={ubicacionUsuario}
+          tema={tema}
+        />
+      )}
+      {!cartel.error && (
+        <p
+          className={`-mt-3 mb-4 px-1 text-xs ${
+            esAntiguo(cartel.actualizado_en)
+              ? tema === "oscuro"
+                ? "text-amber-400"
+                : "text-amber-700"
+              : "text-zinc-500"
+          }`}
+        >
+          Actualizado {haceCuanto(cartel.actualizado_en)}
+          {esAntiguo(cartel.actualizado_en) && " · puede haber cambios"}
+        </p>
+      )}
+      <div
+        className={
+          !ES_APP
+            ? "grid gap-3"
+            : `divide-y ${tema === "oscuro" ? "divide-white/10" : "divide-zinc-200"}`
+        }
+      >
         {cartel.peliculas.length > 0 ? (
-          cartel.peliculas.map((e) => (
+          cartel.peliculas.map((e) => ES_APP ? (
+            <FilaPelicula
+              key={e.pelicula.id}
+              pelicula={e.pelicula}
+              titulo={tituloDe(e.pelicula)}
+              sesiones={e.sesiones}
+              cine={cartel.cine}
+              tema={tema}
+              onAbrir={() => onAbrirPelicula(e.pelicula)}
+            />
+          ) : (
             <TarjetaPelicula
               key={e.pelicula.id}
               pelicula={e.pelicula}
@@ -1053,7 +1057,25 @@ function VistaPorCine({
                 : "text-zinc-400 border-zinc-200"
             }`}
           >
-            No hay sesiones disponibles hoy
+            {cartel.error ? (
+              <>
+                Ahora mismo no tenemos los horarios de este cine.
+                <a
+                  href={cartel.cine.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`mt-2 block font-semibold underline underline-offset-2 ${
+                    tema === "oscuro" ? "text-amber-400" : "text-amber-700"
+                  }`}
+                >
+                  Verlos en su web
+                </a>
+              </>
+            ) : (
+              filtrado
+                ? "No hay sesiones con estos filtros"
+                : "No quedan sesiones este día"
+            )}
           </div>
         )}
       </div>
@@ -1063,22 +1085,159 @@ function VistaPorCine({
 
 // ─── Vista por PELÍCULA ───────────────────
 
+/** Junta la misma película de todos los cines, de más a menos sesiones */
+function agruparPeliculas(
+  carteles: CartelEnriquecido[],
+  ubicacionUsuario: Coords | null,
+) {
+  const mapa = new Map<
+    string,
+    {
+      pelicula: PeliculaEnriquecida;
+      cines: { cine: CartelEnriquecido["cine"]; sesiones: Sesion[] }[];
+      // Unión de los géneros que da cada cine para esta película
+      generos: Set<Genero>;
+    }
+  >();
+
+  for (const cartel of carteles) {
+    for (const entry of cartel.peliculas) {
+      // Si el título normaliza a una cadena vacía (caso extremo), usamos un
+      // fallback para no perder nunca sesiones por descartar la entrada.
+      const clave =
+        normalizarTitulo(entry.pelicula.titulo) ||
+        entry.pelicula.titulo.trim().toLowerCase() ||
+        entry.pelicula.id;
+
+      const peliculaDecodificada: PeliculaEnriquecida = {
+        ...entry.pelicula,
+        titulo: decodificarEntidadesHtml(entry.pelicula.titulo),
+      };
+
+      if (!mapa.has(clave)) {
+        mapa.set(clave, {
+          pelicula: peliculaDecodificada,
+          cines: [],
+          generos: new Set(),
+        });
+      }
+
+      const grupo = mapa.get(clave)!;
+      generosDe(entry.pelicula.genero).forEach((g) => grupo.generos.add(g));
+      grupo.pelicula = elegirMejorPelicula(
+        grupo.pelicula,
+        peliculaDecodificada,
+      );
+
+      const cineExistente = grupo.cines.find(
+        (c) => c.cine.id === cartel.cine.id,
+      );
+
+      // ✅ Evita duplicar el mismo cine si la API lo devuelve fragmentado,
+      // pero sin perder ninguna sesión (deduplicado solo por id exacto)
+      if (cineExistente) {
+        const idsExistentes = new Set(
+          cineExistente.sesiones.map((s) => s.id),
+        );
+        for (const sesion of entry.sesiones) {
+          if (!idsExistentes.has(sesion.id)) {
+            cineExistente.sesiones.push(sesion);
+            idsExistentes.add(sesion.id);
+          }
+        }
+      } else {
+        grupo.cines.push({
+          cine: cartel.cine,
+          sesiones: [...entry.sesiones],
+        });
+      }
+    }
+  }
+
+  // ─── Segunda pasada: fusionar variantes cuando el título normalizado de
+  // una está completamente contenido en el de la otra (ej. "STAR WARS: THE
+  // MANDALORIAN AND GROGU" vs "THE MANDALORIAN AND GROGU"). Solo aplica si
+  // el título más corto supera UMBRAL_CONTENCION, para no mezclar por error
+  // películas distintas con nombres cortos.
+  const claves = Array.from(mapa.keys());
+  for (let i = 0; i < claves.length; i++) {
+    const claveA = claves[i];
+    if (!mapa.has(claveA)) continue;
+
+    for (let j = i + 1; j < claves.length; j++) {
+      const claveB = claves[j];
+      if (!mapa.has(claveB)) continue;
+
+      const [corta, larga] =
+        claveA.length <= claveB.length ? [claveA, claveB] : [claveB, claveA];
+
+      const grupoA = mapa.get(claveA)!;
+      const grupoB = mapa.get(claveB)!;
+
+      if (
+        !esMismaPelicula(
+          corta,
+          larga,
+          grupoA.pelicula.duracion,
+          grupoB.pelicula.duracion,
+        )
+      ) {
+        continue;
+      }
+
+      grupoA.pelicula = elegirMejorPelicula(grupoA.pelicula, grupoB.pelicula);
+      grupoA.cines = fusionarListasDeCines(grupoA.cines, grupoB.cines);
+      grupoB.generos.forEach((g) => grupoA.generos.add(g));
+
+      mapa.delete(claveB);
+    }
+  }
+
+  const agrupadas = Array.from(mapa.values());
+
+  if (ubicacionUsuario) {
+    for (const p of agrupadas) {
+      p.cines.sort((a, b) => {
+        const coordA = COORDENADAS_CINE[a.cine.id];
+        const coordB = COORDENADAS_CINE[b.cine.id];
+        if (!coordA || !coordB) return 0;
+        return (
+          distanciaKm(ubicacionUsuario, coordA) -
+          distanciaKm(ubicacionUsuario, coordB)
+        );
+      });
+    }
+  }
+
+  return agrupadas.sort((a, b) => {
+    const sesionesA = a.cines.reduce((acc, c) => acc + c.sesiones.length, 0);
+    const sesionesB = b.cines.reduce((acc, c) => acc + c.sesiones.length, 0);
+    return sesionesB - sesionesA;
+  });
+}
+
+function filtrarPeliculas<
+  T extends { pelicula: { titulo: string }; generos: Set<Genero> },
+>(agrupadas: T[], busqueda: string, genero: Genero | null): T[] {
+  const buscado = normalizarTitulo(busqueda);
+  return agrupadas.filter(
+    (p) =>
+      (!busqueda || normalizarTitulo(p.pelicula.titulo).includes(buscado)) &&
+      (!genero || p.generos.has(genero)),
+  );
+}
+
 function VistaPorPelicula({
   carteles,
   busqueda,
-  genero = null,
   ubicacionUsuario,
   tema,
 }: {
   carteles: CartelEnriquecido[];
   busqueda: string;
-  genero?: Genero | null;
   ubicacionUsuario: Coords | null;
   tema: Tema;
 }) {
-  const { deseos } = useMiCine();
-  const deseadas = useMemo(() => new Set(deseos.map((d) => d.clave)), [deseos]);
-
   // Estado para controlar qué película se está viendo en detalle
   const [peliculaSeleccionada, setPeliculaSeleccionada] = useState<
     string | null
@@ -1089,139 +1248,14 @@ function VistaPorPelicula({
     setPeliculaSeleccionada(null);
   }, [busqueda]);
 
-  const peliculasAgrupadas = useMemo(() => {
-    const mapa = new Map<
-      string,
-      {
-        pelicula: PeliculaEnriquecida;
-        cines: { cine: CartelEnriquecido["cine"]; sesiones: Sesion[] }[];
-        // Unión de los géneros que da cada cine para esta película
-        generos: Set<Genero>;
-      }
-    >();
-
-    for (const cartel of carteles) {
-      for (const entry of cartel.peliculas) {
-        // Si el título normaliza a una cadena vacía (caso extremo), usamos un
-        // fallback para no perder nunca sesiones por descartar la entrada.
-        const clave =
-          normalizarTitulo(entry.pelicula.titulo) ||
-          entry.pelicula.titulo.trim().toLowerCase() ||
-          entry.pelicula.id;
-
-        const peliculaDecodificada: PeliculaEnriquecida = {
-          ...entry.pelicula,
-          titulo: decodificarEntidadesHtml(entry.pelicula.titulo),
-        };
-
-        if (!mapa.has(clave)) {
-          mapa.set(clave, {
-            pelicula: peliculaDecodificada,
-            cines: [],
-            generos: new Set(),
-          });
-        }
-
-        const grupo = mapa.get(clave)!;
-        generosDe(entry.pelicula.genero).forEach((g) => grupo.generos.add(g));
-        grupo.pelicula = elegirMejorPelicula(
-          grupo.pelicula,
-          peliculaDecodificada,
-        );
-
-        const cineExistente = grupo.cines.find(
-          (c) => c.cine.id === cartel.cine.id,
-        );
-
-        // ✅ Evita duplicar el mismo cine si la API lo devuelve fragmentado,
-        // pero sin perder ninguna sesión (deduplicado solo por id exacto)
-        if (cineExistente) {
-          const idsExistentes = new Set(
-            cineExistente.sesiones.map((s) => s.id),
-          );
-          for (const sesion of entry.sesiones) {
-            if (!idsExistentes.has(sesion.id)) {
-              cineExistente.sesiones.push(sesion);
-              idsExistentes.add(sesion.id);
-            }
-          }
-        } else {
-          grupo.cines.push({
-            cine: cartel.cine,
-            sesiones: [...entry.sesiones],
-          });
-        }
-      }
-    }
-
-    // ─── Segunda pasada: fusionar variantes cuando el título normalizado de
-    // una está completamente contenido en el de la otra (ej. "STAR WARS: THE
-    // MANDALORIAN AND GROGU" vs "THE MANDALORIAN AND GROGU"). Solo aplica si
-    // el título más corto supera UMBRAL_CONTENCION, para no mezclar por error
-    // películas distintas con nombres cortos.
-    const claves = Array.from(mapa.keys());
-    for (let i = 0; i < claves.length; i++) {
-      const claveA = claves[i];
-      if (!mapa.has(claveA)) continue;
-
-      for (let j = i + 1; j < claves.length; j++) {
-        const claveB = claves[j];
-        if (!mapa.has(claveB)) continue;
-
-        const [corta, larga] =
-          claveA.length <= claveB.length ? [claveA, claveB] : [claveB, claveA];
-
-        const grupoA = mapa.get(claveA)!;
-        const grupoB = mapa.get(claveB)!;
-
-        if (
-          !esMismaPelicula(
-            corta,
-            larga,
-            grupoA.pelicula.duracion,
-            grupoB.pelicula.duracion,
-          )
-        ) {
-          continue;
-        }
-
-        grupoA.pelicula = elegirMejorPelicula(grupoA.pelicula, grupoB.pelicula);
-        grupoA.cines = fusionarListasDeCines(grupoA.cines, grupoB.cines);
-        grupoB.generos.forEach((g) => grupoA.generos.add(g));
-
-        mapa.delete(claveB);
-      }
-    }
-
-    const busquedaNormalizada = normalizarTitulo(busqueda);
-
-    const agrupadas = Array.from(mapa.values()).filter(
-      (p) =>
-        (!busqueda ||
-          normalizarTitulo(p.pelicula.titulo).includes(busquedaNormalizada)) &&
-        (!genero || p.generos.has(genero)),
-    );
-
-    if (ubicacionUsuario) {
-      for (const p of agrupadas) {
-        p.cines.sort((a, b) => {
-          const coordA = COORDENADAS_CINE[a.cine.id];
-          const coordB = COORDENADAS_CINE[b.cine.id];
-          if (!coordA || !coordB) return 0;
-          return (
-            distanciaKm(ubicacionUsuario, coordA) -
-            distanciaKm(ubicacionUsuario, coordB)
-          );
-        });
-      }
-    }
-
-    return agrupadas.sort((a, b) => {
-      const sesionesA = a.cines.reduce((acc, c) => acc + c.sesiones.length, 0);
-      const sesionesB = b.cines.reduce((acc, c) => acc + c.sesiones.length, 0);
-      return sesionesB - sesionesA;
-    });
-  }, [carteles, busqueda, genero, ubicacionUsuario]);
+  const agrupadas = useMemo(
+    () => agruparPeliculas(carteles, ubicacionUsuario),
+    [carteles, ubicacionUsuario],
+  );
+  const peliculasAgrupadas = useMemo(
+    () => filtrarPeliculas(agrupadas, busqueda, null),
+    [agrupadas, busqueda],
+  );
 
   // Si hay una película seleccionada, renderizamos su vista detallada
   const pDetalle = peliculasAgrupadas.find(
@@ -1265,20 +1299,19 @@ function VistaPorPelicula({
                   : "bg-zinc-200 border-zinc-300"
               }`}
             >
-              {pelicula.poster ? (
-                <img
+              <Poster
                   src={pelicula.poster}
                   alt={pelicula.titulo}
                   className="w-full h-full object-cover"
-                />
-              ) : (
-                <Film
-                  size={24}
-                  className={
-                    tema === "oscuro" ? "text-zinc-600" : "text-zinc-400"
-                  }
-                />
-              )}
+                alternativa={
+                  <Film
+                    size={24}
+                    className={
+                      tema === "oscuro" ? "text-zinc-600" : "text-zinc-400"
+                }
+              />
+                }
+              />
             </div>
             <div className="flex-1 min-w-0 text-center sm:text-left flex flex-col justify-center">
               <h2
@@ -1323,28 +1356,6 @@ function VistaPorPelicula({
                   </span>
                 )}
               </div>
-              {ES_APP && (
-                <button
-                  onClick={() => {
-                    const clave = normalizarTitulo(pelicula.titulo);
-                    if (!deseadas.has(clave)) pedirPermisoAvisos();
-                    alternarDeseo({ clave, titulo: pelicula.titulo, poster: pelicula.poster });
-                  }}
-                  className={`mt-3 mx-auto sm:mx-0 inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-sm font-semibold ${
-                    deseadas.has(normalizarTitulo(pelicula.titulo))
-                      ? "bg-amber-500 border-amber-500 text-black"
-                      : tema === "oscuro"
-                        ? "border-amber-500/40 text-amber-300"
-                        : "border-amber-400 text-amber-700"
-                  }`}
-                >
-                  <Bookmark
-                    size={15}
-                    className={deseadas.has(normalizarTitulo(pelicula.titulo)) ? "fill-black" : ""}
-                  />
-                  {deseadas.has(normalizarTitulo(pelicula.titulo)) ? "En tu lista" : "Quiero verla"}
-                </button>
-              )}
             </div>
           </div>
 
@@ -1377,6 +1388,15 @@ function VistaPorPelicula({
                       <MapPin size={9} />{" "}
                       <span className="truncate">{cine.ciudad}</span>
                     </p>
+                    {esAntiguo(sesiones[0]?.actualizado_en) && (
+                      <p
+                        className={`text-[10px] mt-0.5 ${
+                          tema === "oscuro" ? "text-amber-400" : "text-amber-700"
+                        }`}
+                      >
+                        Actualizado {haceCuanto(sesiones[0].actualizado_en)}
+                      </p>
+                    )}
                     {distancia !== null && (
                       <p
                         className={`text-[10px] font-semibold flex items-center gap-1 mt-1 ${
@@ -1415,7 +1435,6 @@ function VistaPorPelicula({
         <Film size={32} className="mx-auto mb-3 opacity-30" />
         <p>
           No se encontraron películas{busqueda ? ` para "${busqueda}"` : ""}
-          {genero ? ` de ${genero.toLowerCase()}` : ""}
         </p>
       </div>
     );
@@ -1445,8 +1464,7 @@ function VistaPorPelicula({
             >
               {/* Poster */}
               <div className="relative aspect-[2/3] overflow-hidden">
-                {pelicula.poster ? (
-                  <img
+                <Poster
                     src={pelicula.poster}
                     alt={pelicula.titulo}
                     loading="lazy"
@@ -1459,31 +1477,24 @@ function VistaPorPelicula({
                       duration-700
                       group-hover:scale-110
                     "
-                  />
-                ) : (
-                  <div
-                    className={`flex h-full items-center justify-center ${
-                      tema === "oscuro" ? "bg-zinc-800" : "bg-zinc-200"
-                    }`}
-                  >
-                    <Film
-                      size={36}
-                      className={
-                        tema === "oscuro" ? "text-zinc-600" : "text-zinc-400"
-                      }
-                    />
+                  alternativa={
+                    <div
+                      className={`flex h-full items-center justify-center ${
+                        tema === "oscuro" ? "bg-zinc-800" : "bg-zinc-200"
+                      }`}
+                    >
+                      <Film
+                        size={36}
+                        className={
+                          tema === "oscuro" ? "text-zinc-600" : "text-zinc-400"
+                  }
+                />
                   </div>
-                )}
+                  }
+                />
 
                 {/* Oscurecer parte inferior */}
                 <div className="absolute inset-0 bg-gradient-to-t from-black via-transparent to-transparent" />
-
-                {/* En tu lista "Quiero verla" */}
-                {deseadas.has(normalizarTitulo(pelicula.titulo)) && (
-                  <div className="absolute top-3 left-3 rounded-full bg-amber-500 p-1.5 shadow-lg">
-                    <Bookmark size={12} className="fill-black text-black" />
-                  </div>
-                )}
 
                 {/* Sesiones */}
                 <div
@@ -1560,7 +1571,7 @@ function VistaPorPelicula({
 }
 // ─── Página principal ─────────────────────────────────────────────────────────
 
-type Vista = "cine" | "pelicula";
+type Vista = "cine" | "pelicula" | "estrenos"; // estrenos: solo en la app
 
 // Cartelera de hoy incluida en la página al compilar (null en la app)
 interface DatosIniciales {
@@ -1573,8 +1584,20 @@ export default function Cartelera({
 }: {
   datosIniciales: DatosIniciales | null;
 }) {
-  // Los 7 días disponibles (hoy + 6 siguientes)
-  const FECHAS_DISPONIBLES = useMemo(() => proximosDias(DIAS_CARTELERA), []);
+  // Hora actual, renovada cada minuto. Empieza en null para que la primera
+  // pintada coincida con el HTML generado al compilar.
+  const [ahora, setAhora] = useState<string | null>(null);
+  useEffect(() => {
+    const actualizar = () => setAhora(`${fechaISO()} ${horaActual()}`);
+    actualizar();
+    const intervalo = setInterval(actualizar, 60_000);
+    return () => clearInterval(intervalo);
+  }, []);
+
+  // Los 7 días disponibles (hoy + 6 siguientes). Se recalculan al cambiar de
+  // día: Android puede tener la app abierta en segundo plano desde ayer
+  const hoy = ahora?.slice(0, 10) ?? null;
+  const FECHAS_DISPONIBLES = useMemo(() => proximosDias(DIAS_CARTELERA), [hoy]);
 
   const [cartelesPorFecha, setCartelesPorFecha] = useState<
     Record<string, CartelEnriquecido[]>
@@ -1587,27 +1610,20 @@ export default function Cartelera({
   const [fechasCargadas, setFechasCargadas] = useState<Set<string>>(
     () => new Set(datosIniciales ? [datosIniciales.fecha] : []),
   );
-  const [cargando, setCargando] = useState(false);
   const [scrapeando, setScrapeando] = useState(false);
   const [busqueda, setBusqueda] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [desdeScraper, setDesdeScraper] = useState(datosIniciales !== null);
-
-  // Hora actual, renovada cada minuto. Empieza en null para que la primera
-  // pintada coincida con el HTML generado al compilar.
-  const [ahora, setAhora] = useState<string | null>(null);
-  useEffect(() => {
-    const actualizar = () => setAhora(`${fechaISO()} ${horaActual()}`);
-    actualizar();
-    const intervalo = setInterval(actualizar, 60_000);
-    return () => clearInterval(intervalo);
-  }, []);
+  // Por qué no se ha podido cargar cada día (si está vacío, todo va bien)
+  const [errores, setErrores] = useState<Record<string, string>>({});
+  const error = errores[fechaSeleccionada] ?? null;
+  // Nada que enseñar todavía, ni descargado ni guardado
+  const sinDatos = !cartelesPorFecha[fechaSeleccionada];
+  const cargando = sinDatos && !error;
 
   // Los carteles que se muestran son los de la fecha seleccionada, sin las
-  // sesiones que ya han empezado (los datos se generan cada 2 horas)
+  // sesiones que ya han empezado
   const carteles: CartelEnriquecido[] = useMemo(() => {
     const delDia = cartelesPorFecha[fechaSeleccionada];
-    if (!delDia) return DATOS_EJEMPLO;
+    if (!delDia) return SIN_CARTELES;
     if (!ahora) return delDia;
     return delDia.map((cartel) => ({
       ...cartel,
@@ -1669,7 +1685,7 @@ export default function Cartelera({
 
   const actualizacion = useActualizacionDisponible();
 
-  const { deseos } = useMiCine();
+  const { deseos, favoritos: listaFavoritos } = useMiCine();
   useEffect(() => {
     if (ES_APP) sincronizarDeseos(deseos, URL_DATOS);
   }, [deseos]);
@@ -1685,7 +1701,7 @@ export default function Cartelera({
   // el cine más cercano. Si el usuario elige otro cine después a mano, no lo pisamos.
   const autoSeleccionadoRef = useRef(false);
   useEffect(() => {
-    if (!ubicacionUsuario || carteles.length === 0) return;
+    if (ES_APP || !ubicacionUsuario || carteles.length === 0) return;
     if (autoSeleccionadoRef.current) return;
 
     let masCercano: string | null = null;
@@ -1706,74 +1722,115 @@ export default function Cartelera({
     }
   }, [ubicacionUsuario, carteles]);
 
-  /** Carga los datos de una fecha concreta (si no los tenemos ya en memoria) */
+  function mostrarDia(fecha: string, cines: CarteleraDia["cines"]) {
+    // Los cines sin sesiones ese día no se listan; los que han fallado sí, para
+    // poder decir que faltan sus horarios
+    const conDatos = cines.filter((c) => c.peliculas.length > 0 || c.error);
+    if (conDatos.length === 0) return;
+    setCartelesPorFecha((prev) => ({ ...prev, [fecha]: conDatos }));
+    // En la app, hasta que se elija uno, se abre el primero de la lista
+    if (!ES_APP) setCineSeleccionado((actual) => actual || conDatos[0].cine.id);
+  }
+
+  /**
+   * Carga un día: primero enseña lo que haya guardado en el dispositivo y
+   * después lo actualiza desde internet.
+   */
   async function cargarDatosFecha(fecha: string, forzar = false) {
     if (!forzar && fechasCargadas.has(fecha)) return;
-    setCargando(true);
-    setError(null);
+    setErrores(({ [fecha]: _, ...resto }) => resto);
+
+    let hayDatos = !!cartelesPorFecha[fecha];
+    if (!hayDatos) {
+      const guardada = await leerGuardada(URL_DATOS, fecha);
+      if (guardada) {
+        mostrarDia(fecha, guardada.cines);
+        hayDatos = true;
+      }
+    }
+
+    const fallo = (mensaje: string) =>
+      setErrores((prev) => ({ ...prev, [fecha]: mensaje }));
     try {
       // Al forzar ("Actualizar") nos saltamos la caché del navegador
-      const res = await fetch(
-        `${URL_DATOS}/${fecha}.json`,
-        forzar ? { cache: "no-store" } : undefined,
-      );
-      if (res.status === 404) {
-        setError("Todavía no hay cartelera para este día");
+      const datos = await descargarDia(URL_DATOS, fecha, forzar);
+      if (!datos?.cines.some((c) => c.peliculas.length > 0)) {
+        if (!hayDatos) fallo("Todavía no hay cartelera para este día");
         return;
       }
-      const data = await res.json();
-      if (data.cines?.length > 0) {
-        // Filtramos solo los carteles de esta fecha
-        const cartelesEstafecha: CartelEnriquecido[] = data.cines.filter(
-          (c: any) =>
-            c.peliculas.some((p: any) =>
-              p.sesiones.some((s: any) => s.fecha === fecha),
-            ) || c.peliculas.length > 0,
-        );
-        setCartelesPorFecha((prev) => ({
-          ...prev,
-          [fecha]: cartelesEstafecha,
-        }));
-        setFechasCargadas((prev) => new Set([...prev, fecha]));
-        setDesdeScraper(true);
-        if (!cineSeleccionado && data.cines[0]?.cine.id) {
-          setCineSeleccionado(data.cines[0].cine.id);
-        }
-      }
-      if (data.error) setError(data.error);
+      mostrarDia(fecha, datos.cines);
+      setFechasCargadas((prev) => new Set([...prev, fecha]));
     } catch {
-      setError("No se pudo conectar con el servidor");
-    } finally {
-      setCargando(false);
+      fallo(
+        hayDatos
+          ? "Sin conexión: ves la última cartelera guardada y puede haber cambios"
+          : "No se ha podido descargar la cartelera. Comprueba tu conexión",
+      );
     }
   }
 
   /** Recarga forzada de la fecha actual */
   async function lanzarScraper() {
     setScrapeando(true);
-    setError(null);
-    try {
-      await cargarDatosFecha(fechaSeleccionada, true);
-    } catch {
-      setError("Error al actualizar la cartelera");
-    } finally {
-      setScrapeando(false);
-    }
+    await cargarDatosFecha(fechaSeleccionada, true);
+    setScrapeando(false);
   }
 
   /** Cuando el usuario cambia de fecha, cargamos si hace falta */
   function seleccionarFecha(fecha: string) {
     setFechaSeleccionada(fecha);
-    setBusqueda("");
+    if (!ES_APP) setBusqueda("");
     if (!fechasCargadas.has(fecha)) {
       cargarDatosFecha(fecha);
     }
   }
 
-  // Carga inicial: solo la fecha de hoy (si la página no la trajo ya)
+  // Carga inicial y al cambiar de día (con la app abierta desde ayer): si el
+  // día elegido ya ha pasado, se vuelve a hoy
   useEffect(() => {
-    cargarDatosFecha(FECHAS_DISPONIBLES[0]);
-    if (!datosIniciales) setCineSeleccionado(DATOS_EJEMPLO[0]?.cine.id ?? "");
+    if (!hoy) return;
+    const fecha = fechaSeleccionada < hoy ? hoy : fechaSeleccionada;
+    setFechaSeleccionada(fecha);
+    cargarDatosFecha(fecha);
+    const fechas = proximosDias(DIAS_CARTELERA);
+    limpiarGuardadas(URL_DATOS, fechas);
+    // App: se guardan también los demás días, para poder verlos sin conexión
+    if (!ES_APP) return;
+    const espera = setTimeout(async () => {
+      try {
+        for (const f of fechas) {
+          if (f !== fecha) await descargarDia(URL_DATOS, f);
+        }
+      } catch {
+        // Sin conexión: ya se intentará la próxima vez
+      }
+    }, 3000);
+    return () => clearTimeout(espera);
+  }, [hoy]);
+
+  // Al volver a la app tras un rato, o al recuperar la conexión, se actualiza
+  // el día que se está viendo
+  const recargarRef = useRef(() => {});
+  recargarRef.current = () => {
+    setFechasCargadas(new Set());
+    cargarDatosFecha(fechaSeleccionada, true);
+  };
+  useEffect(() => {
+    let ocultaDesde = 0;
+    const alCambiar = () => {
+      if (document.hidden) {
+        ocultaDesde = Date.now();
+      } else if (ocultaDesde && Date.now() - ocultaDesde > 30 * 60_000) {
+        recargarRef.current();
+      }
+    };
+    const alConectar = () => recargarRef.current();
+    document.addEventListener("visibilitychange", alCambiar);
+    window.addEventListener("online", alConectar);
+    return () => {
+      document.removeEventListener("visibilitychange", alCambiar);
+      window.removeEventListener("online", alConectar);
+    };
   }, []);
 
   // Título de la fecha seleccionada (largo, para el encabezado de la web)
@@ -1807,6 +1864,132 @@ export default function Cartelera({
     return GENEROS.filter((g) => presentes.has(g));
   }, [carteles]);
 
+  // ─── Películas (app) ──────────────────────────────────────────────────────
+  const deseadas = useMemo(() => new Set(deseos.map((d) => d.clave)), [deseos]);
+  const favoritos = useMemo(() => new Set(listaFavoritos), [listaFavoritos]);
+  const [filtros, setFiltros] = useState<Filtros>(SIN_FILTROS);
+  const [panelFiltros, setPanelFiltros] = useState(false);
+  useEffect(() => {
+    if (favoritos.size === 0) setFiltros((f) => (f.misCines ? { ...f, misCines: false } : f));
+  }, [favoritos]);
+
+  // Cines con sus sesiones ya filtradas: favoritos primero y luego por cercanía
+  const cartelesApp = useMemo(() => {
+    if (!ES_APP) return SIN_CARTELES;
+    const lejania = (id: string) =>
+      ubicacionUsuario && COORDENADAS_CINE[id]
+        ? distanciaKm(ubicacionUsuario, COORDENADAS_CINE[id])
+        : 0;
+    return carteles
+      .map((cartel) => ({
+        ...cartel,
+        peliculas: cartel.peliculas
+          .map((p) => ({
+            ...p,
+            sesiones: p.sesiones.filter((s) => pasaFiltros(s, filtros)),
+          }))
+          .filter((p) => p.sesiones.length > 0),
+      }))
+      .sort(
+        (a, b) =>
+          Number(favoritos.has(b.cine.id)) - Number(favoritos.has(a.cine.id)) ||
+          lejania(a.cine.id) - lejania(b.cine.id),
+      );
+  }, [carteles, filtros, favoritos, ubicacionUsuario]);
+
+  const puesto = (id: string) => cartelesApp.findIndex((c) => c.cine.id === id);
+  const grupos: GrupoPelicula[] = useMemo(
+    () =>
+      ES_APP
+        ? agruparPeliculas(
+            filtros.misCines
+              ? cartelesApp.filter((c) => favoritos.has(c.cine.id))
+              : cartelesApp,
+            null, // ya vienen en orden
+          ).map((g) => ({
+            ...g,
+            pelicula: { ...g.pelicula, titulo: tituloLegible(g.pelicula.titulo) },
+            // Un cine puede dar la misma película en dos entradas (normal y 3D)
+            cines: [...g.cines]
+              .sort((a, b) => puesto(a.cine.id) - puesto(b.cine.id))
+              .map((c) => ({
+              ...c,
+              sesiones: [...c.sesiones].sort((a, b) =>
+                momentoSesion(a.fecha, a.hora).localeCompare(
+                  momentoSesion(b.fecha, b.hora),
+                ),
+              ),
+            })),
+          }))
+        : [],
+    [cartelesApp, filtros.misCines, favoritos],
+  );
+  // Al cambiar de día puede no haber nada del género elegido
+  const generoActivo =
+    generoFiltro && generosDelDia.includes(generoFiltro) ? generoFiltro : null;
+  const gruposVisibles = useMemo(
+    () => filtrarPeliculas(grupos, busqueda, generoActivo),
+    [grupos, busqueda, generoActivo],
+  );
+
+  const [buscando, setBuscando] = useState(false);
+  const cerrarBusqueda = () => {
+    setBuscando(false);
+    setBusqueda("");
+  };
+  useCerrarConAtras(buscando, cerrarBusqueda);
+
+  // Película abierta. Se guarda entera para seguir enseñando su ficha al elegir
+  // un día en el que no la ponen
+  const [grupoAbierto, setGrupoAbierto] = useState<GrupoPelicula | null>(null);
+  // Con fecha de estreno si aún no hay sesiones a la venta
+  const [estrenoAbierto, setEstrenoAbierto] = useState<string | null>(null);
+  const diaAntesRef = useRef("");
+  const abrirPelicula = (grupo: GrupoPelicula | null) => {
+    setEstrenoAbierto(null);
+    setGrupoAbierto(grupo);
+  };
+  const alternarLista = ({ pelicula: { titulo, poster } }: GrupoPelicula) => {
+    const clave = normalizarTitulo(titulo);
+    if (!deseadas.has(clave)) pedirPermisoAvisos();
+    alternarDeseo({ clave, titulo, poster });
+  };
+  const estrenos = useEstrenos(URL_DATOS, ES_APP);
+  const buscarGrupo = (titulo: string, duracion?: number) => {
+    const clave = normalizarTitulo(titulo);
+    return (
+      grupos.find((g) => normalizarTitulo(g.pelicula.titulo) === clave) ??
+      grupos.find((g) => {
+        const otra = normalizarTitulo(g.pelicula.titulo);
+        const [corta, larga] =
+          clave.length <= otra.length ? [clave, otra] : [otra, clave];
+        return esMismaPelicula(corta, larga, duracion, g.pelicula.duracion);
+      })
+    );
+  };
+  // En cuanto aparecen sesiones, la ficha del estreno pasa a ser la normal
+  const estrenoALaVenta =
+    !!estrenoAbierto &&
+    !!grupoAbierto &&
+    (!!buscarGrupo(grupoAbierto.pelicula.titulo, grupoAbierto.pelicula.duracion) ||
+      // Aunque los filtros puestos escondan todas sus sesiones
+      carteles.some((c) =>
+        c.peliculas.some(
+          (p) =>
+            normalizarTitulo(p.pelicula.titulo) ===
+            normalizarTitulo(grupoAbierto.pelicula.titulo),
+        ),
+      ));
+  useEffect(() => {
+    if (estrenoALaVenta) setEstrenoAbierto(null);
+  }, [estrenoALaVenta]);
+  const distanciaA = (cineId: string) => {
+    const coord = COORDENADAS_CINE[cineId];
+    return ubicacionUsuario && coord
+      ? formatearDistancia(distanciaKm(ubicacionUsuario, coord))
+      : null;
+  };
+
   // Todos los cines con cartelera cargada, para elegir en el formulario
   const cinesConocidos = useMemo(() => {
     const mapa = new Map<string, string>();
@@ -1828,83 +2011,99 @@ export default function Cartelera({
 
 
   // ─── Diseño: la app Android es más compacta que la web ────────────────────
-  // App: cabecera mínima (título + ubicación + actualizar), fechas y vista.
+  // App: título y acciones, que se van al bajar; las fechas se quedan fijas.
+  const claseIcono = `flex h-10 w-10 items-center justify-center rounded-xl transition-colors disabled:opacity-40 ${esOscuro ? "text-zinc-300 active:bg-white/10" : "text-zinc-700 active:bg-zinc-200"}`;
   const cabeceraApp = (
     <>
-        {/* Cabecera fija: título y acciones, fechas y tipo de vista */}
-        <header
-          className={`sticky top-0 z-50 backdrop-blur-2xl border-b ${
-            esOscuro ? "bg-black/80 border-white/5" : "bg-white/80 border-zinc-200"
-          }`}
-        >
-          <div className="max-w-7xl mx-auto px-4 py-3">
-            <div className="flex items-center justify-between gap-3">
-              <h1
-                className={`text-xl font-black tracking-tight ${
-                  esOscuro ? "text-white" : "text-zinc-900"
-                }`}
-              >
-                Cine
-                <span className={esOscuro ? "text-amber-400" : "text-amber-600"}>
-                  Valencia
-                </span>
-              </h1>
-
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={pedirUbicacion}
-                  disabled={estadoUbicacion === "cargando"}
-                  aria-label={textoUbicacion}
-                  title={textoUbicacion}
-                  className={`rounded-xl border p-2.5 transition-colors disabled:opacity-50 ${
-                    estadoUbicacion === "concedido"
-                      ? esOscuro
-                        ? "bg-blue-500/15 text-blue-300 border-blue-500/30"
-                        : "bg-blue-50 text-blue-700 border-blue-300"
-                      : esOscuro
-                        ? "border-white/10 bg-white/5 text-zinc-300 hover:text-blue-300 hover:border-blue-500/30"
-                        : "border-zinc-200 bg-zinc-100 text-zinc-600 hover:text-blue-600 hover:border-blue-400/50"
-                  }`}
-                >
-                  <LocateFixed
-                    size={16}
-                    className={
-                      estadoUbicacion === "cargando" ? "animate-pulse" : ""
-                    }
+        <header>
+          <div className="mx-auto max-w-7xl px-4 pb-1 pt-2">
+            {buscando ? (
+              <div className="flex h-11 items-center gap-1">
+                <div className="relative flex-1">
+                  <Search
+                    size={18}
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500"
                   />
-                </button>
-
-                <button
-                  onClick={lanzarScraper}
-                  disabled={scrapeando || cargando}
-                  aria-label="Actualizar cartelera"
-                  title="Actualizar cartelera"
-                  className={`rounded-xl border p-2.5 transition-colors disabled:opacity-40 ${
-                    esOscuro
-                      ? "border-white/10 bg-white/5 text-zinc-300 hover:border-amber-400/30 hover:bg-amber-500/10"
-                      : "border-zinc-200 bg-zinc-100 text-zinc-600 hover:border-amber-400/40 hover:bg-amber-50"
-                  }`}
-                >
-                  <RefreshCw
-                    size={16}
-                    className={scrapeando ? "animate-spin" : ""}
+                  <input
+                    autoFocus
+                    type="text"
+                    enterKeyHint="search"
+                    value={busqueda}
+                    onChange={(e) => setBusqueda(e.target.value)}
+                    onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+                    placeholder="Buscar película"
+                    aria-label="Buscar película"
+                    className={`h-11 w-full rounded-xl border pl-10 pr-3 text-base focus:outline-none ${
+                      esOscuro
+                        ? "border-white/10 bg-white/5 text-white placeholder-zinc-500 focus:border-amber-400/50"
+                        : "border-zinc-300 bg-white text-zinc-900 placeholder-zinc-500 focus:border-amber-500"
+                    }`}
                   />
+                </div>
+                <button onClick={cerrarBusqueda} aria-label="Cerrar búsqueda" className={claseIcono}>
+                  <X size={21} />
                 </button>
-
-              <button
-                onClick={() => setPanelMiCine(true)}
-                aria-label="Mi cine"
-                title="Mi cine"
-                className={`rounded-xl border p-2.5 transition-colors ${
-                  esOscuro
-                    ? "border-white/10 bg-white/5 text-zinc-300 hover:border-amber-400/30 hover:bg-amber-500/10"
-                    : "border-zinc-200 bg-zinc-100 text-zinc-600 hover:border-amber-400/40 hover:bg-amber-50"
-                }`}
-              >
-                <UserRound size={16} />
-              </button>
               </div>
-            </div>
+            ) : (
+              <div className="flex h-11 items-center justify-between">
+                <h1
+                  className={`text-[22px] font-black tracking-tight ${
+                    esOscuro ? "text-white" : "text-zinc-900"
+                  }`}
+                >
+                  Cine
+                  <span className={esOscuro ? "text-amber-400" : "text-amber-600"}>
+                    Valencia
+                  </span>
+                </h1>
+                <div className="-mr-2 flex items-center">
+                  <button
+                    onClick={() => {
+                      setVista("pelicula");
+                      setBuscando(true);
+                    }}
+                    aria-label="Buscar película"
+                    className={claseIcono}
+                  >
+                    <Search size={20} />
+                  </button>
+                  <button
+                    onClick={pedirUbicacion}
+                    disabled={estadoUbicacion === "cargando"}
+                    aria-label={textoUbicacion}
+                    className={claseIcono}
+                  >
+                    <LocateFixed
+                      size={20}
+                      className={
+                        estadoUbicacion === "cargando"
+                          ? "animate-pulse"
+                          : estadoUbicacion === "concedido"
+                            ? esOscuro
+                              ? "text-blue-400"
+                              : "text-blue-600"
+                            : ""
+                      }
+                    />
+                  </button>
+                  <button
+                    onClick={lanzarScraper}
+                    disabled={scrapeando || cargando}
+                    aria-label="Actualizar cartelera"
+                    className={claseIcono}
+                  >
+                    <RefreshCw size={20} className={scrapeando ? "animate-spin" : ""} />
+                  </button>
+                  <button
+                    onClick={() => setPanelMiCine(true)}
+                    aria-label="Mi cine"
+                    className={claseIcono}
+                  >
+                    <UserRound size={21} />
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Aviso de versión nueva de la app */}
             {actualizacion && !avisoCerrado && (
@@ -1937,147 +2136,85 @@ export default function Cartelera({
               </div>
             )}
 
-            {/* ─── Barra de fechas ──────────────────────────────────────────── */}
-            <div className="mt-3 -mx-1 overflow-x-auto scrollbar-none">
-              <div className="flex gap-2 px-1 pb-1 min-w-max">
-                {FECHAS_DISPONIBLES.map((fecha) => {
-                  const { diaSemana, dia, mes, esHoy } = parsearFechaISO(fecha);
-                  const activa = fecha === fechaSeleccionada;
-                  const cargada = fechasCargadas.has(fecha);
-
-                  return (
-                    <button
-                      key={fecha}
-                      onClick={() => seleccionarFecha(fecha)}
-                      className={`relative flex flex-col items-center gap-0.5 px-3 py-2 rounded-xl border text-center transition-all duration-200 min-w-[52px]
-                        ${
-                          activa
-                            ? esOscuro
-                              ? "bg-amber-500/20 border-amber-400/50 text-amber-300 shadow-lg shadow-amber-500/10"
-                              : "bg-amber-100 border-amber-400 text-amber-700 shadow-lg shadow-amber-200/60"
-                            : esOscuro
-                              ? "bg-zinc-900/60 border-zinc-800 text-zinc-400 hover:border-zinc-600 hover:text-zinc-200"
-                              : "bg-zinc-100 border-zinc-200 text-zinc-500 hover:border-zinc-400 hover:text-zinc-700"
-                        }`}
-                    >
-                      {/* Punto indicador de datos cargados */}
-                      {cargada && !activa && (
-                        <span
-                          className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
-                            esOscuro ? "bg-amber-500/60" : "bg-amber-400"
-                          }`}
-                        />
-                      )}
-
-                      <span className="text-[10px] font-semibold uppercase tracking-wider opacity-70">
-                        {esHoy ? "Hoy" : diaSemana}
-                      </span>
-                      <span
-                        className={`text-lg font-black leading-none ${
-                          activa
-                            ? ""
-                            : esOscuro
-                              ? "text-zinc-200"
-                              : "text-zinc-700"
-                        }`}
-                      >
-                        {dia}
-                      </span>
-                      <span className="text-[10px] opacity-60">{mes}</span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Películas / Por cine */}
-            <div
-              className={`mt-3 flex gap-1 p-1 border rounded-xl ${
-                esOscuro
-                  ? "bg-zinc-900 border-zinc-800"
-                  : "bg-zinc-100 border-zinc-200"
-              }`}
-            >
-              {(["pelicula", "cine"] as Vista[]).map((v) => (
-                <button
-                  key={v}
-                  onClick={() => setVista(v)}
-                  className={`flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg text-sm font-semibold transition-all
-                    ${
-                      vista === v
-                        ? esOscuro
-                          ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
-                          : "bg-amber-100 text-amber-700 border border-amber-400"
-                        : esOscuro
-                          ? "text-zinc-500 hover:text-zinc-300 border border-transparent"
-                          : "text-zinc-500 hover:text-zinc-700 border border-transparent"
-                    }`}
-                >
-                  {v === "cine" ? (
-                    <>
-                      <Ticket size={13} /> Por cine
-                    </>
-                  ) : (
-                    <>
-                      <Film size={13} /> Películas
-                    </>
-                  )}
-                </button>
-              ))}
-            </div>
           </div>
         </header>
+
+        {/* Fechas: siempre a mano */}
+        <div
+          hidden={vista === "estrenos" && !buscando}
+          className={`sticky top-0 z-50 border-b py-2.5 backdrop-blur-2xl ${
+            esOscuro ? "border-white/5 bg-black/85" : "border-zinc-200 bg-zinc-50/90"
+          }`}
+        >
+          <div className="mx-auto max-w-7xl">
+            <BarraFechas
+              fechas={FECHAS_DISPONIBLES}
+              activa={fechaSeleccionada}
+              onElegir={(fecha) => {
+                seleccionarFecha(fecha);
+                window.scrollTo(0, 0);
+              }}
+              tema={tema}
+            />
+          </div>
+        </div>
     </>
   );
   const controlesApp = (
     <>
-        {/* Buscador */}
-        {vista === "pelicula" && (
-          <div className="relative mb-4">
-            <Search
-              size={15}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500"
-            />
-            <input
-              type="text"
-              value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar película..."
-              className={`w-full border rounded-xl pl-9 pr-10 py-3 text-sm backdrop-blur-md transition-all focus:outline-none ${
-                esOscuro
-                  ? "bg-white/5 border-white/10 text-white placeholder-zinc-500 focus:border-amber-400/50 focus:bg-white/10"
-                  : "bg-zinc-100 border-zinc-200 text-zinc-900 placeholder-zinc-400 focus:border-amber-400/60 focus:bg-zinc-50"
-              }`}
-            />
-            {busqueda && (
+        {/* Películas / Por cine */}
+        {!buscando && (
+          <div
+            className={`mb-4 flex gap-1 rounded-xl p-1 ${
+              esOscuro ? "bg-white/5" : "bg-zinc-200/70"
+            }`}
+          >
+            {(["pelicula", "cine", "estrenos"] as Vista[]).map((v) => (
               <button
-                onClick={() => setBusqueda("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300"
+                key={v}
+                aria-pressed={vista === v}
+                onClick={() => setVista(v)}
+                className={`min-h-[38px] flex-1 rounded-lg text-sm font-semibold transition-colors ${
+                  vista === v
+                    ? esOscuro
+                      ? "bg-zinc-800 text-amber-300"
+                      : "bg-white text-amber-800 shadow-sm"
+                    : esOscuro
+                      ? "text-zinc-400"
+                      : "text-zinc-600"
+                }`}
               >
-                <X size={14} />
+                {v === "cine" ? "Por cine" : v === "estrenos" ? "Estrenos" : "Películas"}
               </button>
-            )}
+            ))}
           </div>
         )}
 
         {/* Géneros disponibles ese día */}
-        {vista === "pelicula" && generosDelDia.length > 0 && (
+        {vista !== "estrenos" && !buscando && !sinDatos && (
           <div className="-mx-4 mb-4 overflow-x-auto scrollbar-none">
-            <div className="flex min-w-max gap-2 px-4">
-              {[null, ...generosDelDia].map((g) => {
-                const activo = generoFiltro === g;
+            <div className="flex min-w-max gap-1.5 px-4">
+              <ChipsFiltros
+                filtros={filtros}
+                onCambiar={setFiltros}
+                onAbrir={() => setPanelFiltros(true)}
+                tema={tema}
+              />
+              {vista === "pelicula" && [null, ...generosDelDia].map((g) => {
+                const activo = generoActivo === g;
                 return (
                   <button
                     key={g ?? "todos"}
                     onClick={() => setGeneroFiltro(g)}
-                    className={`rounded-full border px-3.5 py-1.5 text-sm font-semibold transition-colors ${
+                    aria-pressed={activo}
+                    className={`min-h-[36px] rounded-full px-3 text-sm font-semibold transition-colors ${
                       activo
                         ? esOscuro
-                          ? "bg-amber-500/20 border-amber-400/50 text-amber-300"
-                          : "bg-amber-100 border-amber-400 text-amber-700"
+                          ? "bg-amber-500/20 text-amber-300"
+                          : "bg-amber-100 text-amber-800"
                         : esOscuro
-                          ? "bg-zinc-900/60 border-zinc-800 text-zinc-400"
-                          : "bg-zinc-100 border-zinc-200 text-zinc-500"
+                          ? "text-zinc-400"
+                          : "text-zinc-600"
                     }`}
                   >
                     {g ?? "Todos"}
@@ -2237,9 +2374,9 @@ export default function Cartelera({
             {tituloFecha}
           </h1>
           <p className="text-zinc-600 text-xs mt-1">
-            {desdeScraper
-              ? `${carteles.length} cines · ${totalPeliculas} películas en cartelera`
-              : 'Datos de ejemplo · Pulsa "Actualizar" para cargar datos reales'}
+            {sinDatos
+              ? " "
+              : `${carteles.length} cines · ${totalPeliculas} películas en cartelera`}
           </p>
         </div>
 
@@ -2405,6 +2542,11 @@ export default function Cartelera({
     </>
   );
 
+  // App: el HTML va dentro del APK, compilado otro día y sin saber el tema del
+  // móvil. Se espera a tenerlos (un instante) para no arrancar con la fecha y
+  // los colores equivocados
+  if (ES_APP && !ahora) return null;
+
   return (
     <AccionSesionContext.Provider value={ES_APP ? setFichaAbierta : null}>
     <div
@@ -2432,7 +2574,7 @@ export default function Cartelera({
         />
       </div>
 
-      <main className={`max-w-7xl mx-auto px-4 ${ES_APP ? "pt-4" : "pt-6"} pb-16`}>
+      <main className={`max-w-7xl mx-auto px-4 ${ES_APP ? "pt-3" : "pt-6"} pb-16`}>
         {ES_APP ? controlesApp : controlesWeb}
 
 
@@ -2476,24 +2618,84 @@ export default function Cartelera({
         <div
           className={`transition-all duration-500 ${scrapeando ? "opacity-40 blur-[2px] pointer-events-none" : "opacity-100 blur-0"}`}
         >
-          {cargando ? (
+          {vista === "estrenos" ? (
+            <Estrenos
+              estrenos={estrenos}
+              hoy={FECHAS_DISPONIBLES[0]}
+              deseadas={deseadas}
+              onAlternarLista={alternarLista}
+              onAbrir={(e) => {
+                // Si es esta semana puede haber ya sesiones: se carga ese día
+                diaAntesRef.current = fechaSeleccionada;
+                if (FECHAS_DISPONIBLES.includes(e.fecha)) seleccionarFecha(e.fecha);
+                setEstrenoAbierto(fechaEstreno(e.fecha));
+                setGrupoAbierto(grupoDeEstreno(e));
+              }}
+              tema={tema}
+            />
+          ) : cargando && ES_APP ? (
+            <SiluetasPeliculas tema={tema} />
+          ) : cargando ? (
             <div className="flex items-center justify-center py-12 gap-2 text-zinc-500 text-sm">
               <RefreshCw size={16} className="animate-spin text-amber-400" />
               Cargando cartelera...
             </div>
+          ) : sinDatos ? (
+            <div className="text-center py-16 text-zinc-500 text-sm">
+              <Film size={32} className="mx-auto mb-3 opacity-30" />
+              <button
+                onClick={lanzarScraper}
+                disabled={scrapeando}
+                className={`rounded-xl border px-4 py-2.5 font-semibold disabled:opacity-40 ${
+                  esOscuro
+                    ? "border-amber-500/40 text-amber-300"
+                    : "border-amber-400 text-amber-700"
+                }`}
+              >
+                Reintentar
+              </button>
+            </div>
           ) : vista === "cine" ? (
             <VistaPorCine
-              carteles={carteles}
-              cineSeleccionado={cineSeleccionado || carteles[0]?.cine.id || ""}
+              carteles={ES_APP ? cartelesApp : carteles}
+              cineSeleccionado={
+                cineSeleccionado || (ES_APP ? cartelesApp : carteles)[0]?.cine.id || ""
+              }
               onCambiarCine={setCineSeleccionado}
+              favoritos={favoritos}
+              filtrado={hayFiltros(filtros)}
+              onAbrirPelicula={(p) =>
+                abrirPelicula(buscarGrupo(p.titulo, p.duracion) ?? null)
+              }
+              tituloDe={(p) =>
+                buscarGrupo(p.titulo, p.duracion)?.pelicula.titulo ??
+                tituloLegible(p.titulo)
+              }
               ubicacionUsuario={ubicacionUsuario}
               tema={tema}
             />
+          ) : ES_APP ? (
+            gruposVisibles.length > 0 ? (
+              <RejillaPeliculas
+                grupos={gruposVisibles}
+                deseadas={deseadas}
+                esHoy={esHoySeleccionado}
+                tema={tema}
+                onAbrir={abrirPelicula}
+              />
+            ) : (
+              <p className="py-16 text-center text-sm text-zinc-500">
+                {busqueda
+                  ? `Nada con «${busqueda}» este día`
+                  : hayFiltros(filtros) || generoActivo
+                    ? "Nada con estos filtros este día"
+                    : "No quedan sesiones este día"}
+              </p>
+            )
           ) : (
             <VistaPorPelicula
               carteles={carteles}
               busqueda={busqueda}
-              genero={ES_APP ? generoFiltro : null}
               ubicacionUsuario={ubicacionUsuario}
               tema={tema}
             />
@@ -2504,8 +2706,8 @@ export default function Cartelera({
       <footer
         className={`border-t py-6 text-center text-xs ${
           esOscuro
-            ? "border-zinc-800/50 text-zinc-700"
-            : "border-zinc-200 text-zinc-400"
+            ? `border-zinc-800/50 ${ES_APP ? "text-zinc-500" : "text-zinc-700"}`
+            : `border-zinc-200 ${ES_APP ? "text-zinc-500" : "text-zinc-400"}`
         }`}
       >
         cinevalencia · datos de{" "}
@@ -2524,6 +2726,57 @@ export default function Cartelera({
         </a>
       </footer>
 
+      {ES_APP && grupoAbierto && (
+        <FichaPelicula
+          grupo={grupoAbierto}
+          cines={
+            buscarGrupo(grupoAbierto.pelicula.titulo, grupoAbierto.pelicula.duracion)
+              ?.cines ?? []
+          }
+          cargando={cargando}
+          fechas={
+            <BarraFechas
+              fechas={FECHAS_DISPONIBLES}
+              activa={fechaSeleccionada}
+              onElegir={seleccionarFecha}
+              tema={tema}
+            />
+          }
+          filtros={
+            hayFiltros(filtros) ? (
+              <ChipsFiltros filtros={filtros} onCambiar={setFiltros} tema={tema} />
+            ) : undefined
+          }
+          estreno={estrenoAbierto}
+          favoritos={favoritos}
+          onAlternarFavorito={alternarFavorito}
+          distancia={distanciaA}
+          enLista={deseadas.has(normalizarTitulo(grupoAbierto.pelicula.titulo))}
+          onAlternarLista={() => alternarLista(grupoAbierto)}
+          tema={tema}
+          onCerrar={() => {
+            setGrupoAbierto(null);
+            // Volver al día que se estaba viendo antes de abrir un estreno
+            if (vista === "estrenos") seleccionarFecha(diaAntesRef.current);
+          }}
+        />
+      )}
+      {ES_APP && panelFiltros && (
+        <PanelFiltros
+          filtros={filtros}
+          hayFavoritos={favoritos.size > 0}
+          resultado={
+            vista === "cine"
+              ? "Ver sesiones"
+              : gruposVisibles.length === 0
+                ? "Sin resultados este día"
+                : `Ver ${gruposVisibles.length} ${gruposVisibles.length === 1 ? "película" : "películas"}`
+          }
+          onCambiar={setFiltros}
+          onCerrar={() => setPanelFiltros(false)}
+          tema={tema}
+        />
+      )}
       {ES_APP && fichaAbierta && (
         <HojaSesion
           ficha={fichaAbierta}

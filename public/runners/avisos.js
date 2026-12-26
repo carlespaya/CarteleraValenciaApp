@@ -78,6 +78,7 @@ addEventListener("comprobar", async (resolve, reject) => {
         id: idNotificacion(deseo.clave),
         title: `🎬 «${deseo.titulo}» ya está en cartelera`,
         body: `Desde el ${cuando(enCartelera.fechas[0])} en ${cines}`,
+        smallIcon: "ic_stat_cine",
         scheduleAt: new Date(Date.now() + 2000),
       });
     }
