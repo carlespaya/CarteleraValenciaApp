@@ -102,8 +102,8 @@ jobs:
         run: |
           TITULO="Hay cines sin actualizar"
           npx tsx scripts/salud.ts > "$RUNNER_TEMP/salud.md"
-          ABIERTO=$(gh issue list --state open --author "app/github-actions" --json number,title \
-            --jq "[.[] | select(.title == \"$TITULO\")][0].number // empty")
+          ABIERTO=$(gh issue list --state open --json number,title,author \
+            --jq "[.[] | select(.author.is_bot and .title == \"$TITULO\")][0].number // empty")
           if [ -s "$RUNNER_TEMP/salud.md" ]; then
             cat "$RUNNER_TEMP/salud.md"
             if [ -n "$ABIERTO" ]; then
